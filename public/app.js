@@ -239,7 +239,12 @@ function projectTransactions(projectId, rows) {
   return `<section class="panel stack" aria-labelledby="project-transactions">
     <div class="actions">
       <h2 id="project-transactions">Transactions</h2>
-      <a class="button primary" href="#new-transaction/${projectId}">New transaction</a>
+      <a class="button primary icon-button" href="#new-transaction/${projectId}" aria-label="New transaction">New
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14"/>
+        </svg>
+      </a>
     </div>
     ${active.length ? transactionTable(active, 'Active transactions')
       : `<p class="empty">${voided.length ? 'No active transactions for this project.' : 'No transactions for this project.'}</p>`}
