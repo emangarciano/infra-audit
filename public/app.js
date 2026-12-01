@@ -224,12 +224,14 @@ async function saveNew(path, body) {
 
 function transactionTable(rows, label) {
   return `<div class="table-panel" role="region" aria-label="${label}" tabindex="0"><table><thead><tr>
-        <th scope="col">Type</th><th scope="col">Reference</th>
-        <th scope="col">Assigned auditor</th><th scope="col">Status</th><th scope="col">Latest action date</th>
+        <th scope="col">Type</th><th scope="col">Particulars</th>
+        <th scope="col">Status</th><th scope="col">Assigned auditor</th><th scope="col">Latest action date</th>
       </tr></thead><tbody>${rows.map((row) => `<tr class="transaction-row">
-        <td>${escape(lookups.types[row.type])}</td>
-        <td><a class="transaction-link" href="#transaction/${row.id}">${escape(row.reference)}</a></td><td>${escape(row.assigned_auditor)}</td>
-        <td>${badge(row.status, row.voided)}</td><td>${escape(row.latest_action_on)}</td>
+        <td>${escape(lookups.types[row.type])}<br>
+          <a class="transaction-link" href="#transaction/${row.id}">${escape(row.reference)}</a></td>
+        <td class="transaction-particulars">${escape(row.notes || '—')}</td>
+        <td>${badge(row.status, row.voided)}</td><td>${escape(row.assigned_auditor)}</td>
+        <td>${escape(row.latest_action_on)}</td>
       </tr>`).join('')}</tbody></table></div>`;
 }
 

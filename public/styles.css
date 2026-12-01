@@ -168,6 +168,7 @@ tbody tr:nth-child(even) { background: #f7f9f8; }
 tbody tr:hover, tbody tr:focus-within { background: #e9f4ef; }
 td a { font-weight: 650; }
 .transaction-row, .project-row { position: relative; }
+.transaction-particulars { white-space: pre-wrap; }
 .transaction-link::after, .project-link::after { content: ''; position: absolute; inset: 0; }
 .project-amount { text-align: end; }
 .project-choice { padding: .125rem 0; min-height: 1.5rem; text-align: start; overflow-wrap: anywhere; }

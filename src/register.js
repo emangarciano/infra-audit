@@ -193,7 +193,7 @@ export async function readProject(client, user, projectId) {
     SELECT ${txColumns} FROM ${txTables}
     WHERE t.project_id = $2 ORDER BY movement.id DESC
   `, [movementKinds, projectId]);
-  const transactions = rows.map(summary);
+  const transactions = rows.map((row) => intake ? summary(row) : { ...summary(row), notes: row.notes });
   if (intake) return { ...project, transactions };
   const history = await client.query(`
     SELECT ${eventColumns} FROM audit_events
