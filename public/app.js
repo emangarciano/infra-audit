@@ -551,8 +551,9 @@ function bindContractorPicker(form) {
 function projectFields(record = {}, creating = false) {
   const required = creating ? 'required' : '';
   const name = field('Project name', 'title', record.title, 'required maxlength="200"');
-  const barangay = field('Barangay (optional)', 'barangay', record.barangay, 'maxlength="200"');
-  const municipality = field('Municipality (optional)', 'municipality', record.municipality, 'maxlength="200"');
+  const optionalLabel = creating ? '' : ' (optional)';
+  const barangay = field(`Barangay${optionalLabel}`, 'barangay', record.barangay, 'maxlength="200"');
+  const municipality = field(`Municipality${optionalLabel}`, 'municipality', record.municipality, 'maxlength="200"');
   const reference = field('Project reference', 'reference', record.reference, `maxlength="200" ${required}`);
   return `${(creating ? [name, barangay, municipality, reference] : [reference, name, barangay, municipality]).join('')}
     ${contractorPicker(record, creating)}
