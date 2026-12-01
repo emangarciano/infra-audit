@@ -385,13 +385,15 @@ function displayProjects(projects) {
 
 function contractorPicker(record, creating) {
   return `<div class="project-field">
-    <strong>Contractor${creating ? ' (required)' : ''}</strong>
-    <p id="selected-contractor" aria-live="polite">${escape(record.contractor ?? (creating ? 'No contractor selected' : 'No contractor recorded'))}</p>
-    <input type="hidden" name="contractor_id" value="${escape(record.contractor_id)}">
-    <input type="hidden" name="contractor" value="${escape(record.contractor)}">
-    <button type="button" id="choose-contractor" aria-haspopup="dialog" aria-controls="contractor-picker"
-      aria-describedby="selected-contractor">Choose Contractor</button>
-    ${creating ? '<p id="contractor-selection-error" role="alert" hidden>Choose a contractor to create this project.</p>' : ''}
+    <strong>Contractor</strong>
+    <div class="project-field">
+      <p id="selected-contractor" aria-live="polite">${escape(record.contractor ?? (creating ? 'No contractor selected' : 'No contractor recorded'))}</p>
+      <input type="hidden" name="contractor_id" value="${escape(record.contractor_id)}">
+      <input type="hidden" name="contractor" value="${escape(record.contractor)}">
+      <button type="button" id="choose-contractor" aria-haspopup="dialog" aria-controls="contractor-picker"
+        aria-describedby="selected-contractor">Choose Contractor</button>
+      ${creating ? '<p id="contractor-selection-error" role="alert" hidden>Choose a contractor to create this project.</p>' : ''}
+    </div>
   </div>`;
 }
 
@@ -559,8 +561,8 @@ function bindContractorPicker(form) {
 function projectFields(record = {}, creating = false) {
   const required = creating ? 'required' : '';
   const name = field('Project name', 'title', record.title, 'required maxlength="200"');
-  const barangay = field('Barangay (optional)', 'barangay', record.barangay, 'maxlength="200"');
-  const municipality = field('Municipality (optional)', 'municipality', record.municipality, 'maxlength="200"');
+  const barangay = field(creating ? 'Barangay' : 'Barangay (optional)', 'barangay', record.barangay, 'maxlength="200"');
+  const municipality = field(creating ? 'Municipality' : 'Municipality (optional)', 'municipality', record.municipality, 'maxlength="200"');
   const reference = field('Project reference', 'reference', record.reference, `maxlength="200" ${required}`);
   return `${(creating ? [name, barangay, municipality, reference] : [reference, name, barangay, municipality]).join('')}
     ${contractorPicker(record, creating)}

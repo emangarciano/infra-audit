@@ -292,6 +292,12 @@ dialog .notice { margin: 0; }
 .compliance-reason input { flex: none; width: 1rem; height: 1rem; min-height: 0; margin: 0; }
 #project-picker [data-project-browser] { border: 0; margin: 0; padding: 0; }
 .project-field { display: grid; justify-items: start; align-content: start; gap: .32rem; overflow-wrap: anywhere; }
+.new-project-form > label,
+.new-project-form > .project-field {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: .75rem;
+}
 #project-selection-error, #contractor-selection-error { color: var(--danger); }
 .slip-items { margin: 0; padding-left: 1.5rem; }
 .slip-items li + li { margin-top: .65rem; }
