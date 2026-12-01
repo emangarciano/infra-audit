@@ -293,10 +293,11 @@ function bindProjectBrowser(container, projects, chooseProject) {
   let timer;
   let displayedProjects;
 
-  function projectRows(rows) {
+  function projectRows(rows, browsingContractor = false) {
     displayedProjects = rows;
-    return `<section class="table-panel project-table" aria-label="Project results" tabindex="0"><table>
+    return `<section class="table-panel project-table${tableClass}" aria-label="Project results" tabindex="0"><table>
       <thead><tr>${chooseProject
+    const tableClass = browsingContractor && !chooseProject ? ' contractor-project-table' : '';
         ? '<th scope="col">Project name</th><th scope="col">Project reference</th><th scope="col">Contractor</th>'
         : '<th scope="col">Ref</th><th scope="col">Name</th><th scope="col" class="project-amount">Amount</th>'}</tr></thead>
       <tbody>${rows.map((project, index) => chooseProject
@@ -321,7 +322,7 @@ function bindProjectBrowser(container, projects, chooseProject) {
       results.innerHTML = `<div class="project-results-heading">
         <h2 tabindex="-1">${escape(selectedContractor ?? missingContractor)}</h2>
         ${back ? '' : '<button type="button" data-contractors>Back to contractors</button>'}
-      </div>${projectRows(grouped.get(selectedContractor))}`;
+      </div>${projectRows(grouped.get(selectedContractor), browsingContractor)}`;
     } else {
       results.innerHTML = `<h2 tabindex="-1">Contractors</h2><ul class="contractor-list">
         ${contractors.map((contractor, index) => `<li><button type="button" data-contractor="${index}">
