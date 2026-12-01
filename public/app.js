@@ -900,30 +900,75 @@ function fitChecklistNames(contents) {
   for (const group of groups.length ? groups : [contents]) checklistNameObserver.observe(group);
 }
 
-function complianceHistoryPanel(entries, open) {
+function renderHistoryList(container, entries, renderEntry, label, emptyMessage) {
+  if (!entries.length) {
+    container.innerHTML = `<p class="muted">${emptyMessage}</p>`;
+    return;
+  }
+
+  const pageSize = 10;
+  const pageCount = Math.ceil(entries.length / pageSize);
+  let page = 1;
+  container.innerHTML = `<ol class="history"></ol>${pageCount > 1
+    ? `<nav class="actions history-pagination" aria-label="${label} pagination">
+      <button type="button" data-previous-page>Previous</button>
+      <span class="muted" role="status"></span>
+      <button type="button" data-next-page>Next</button>
+    </nav>` : ''}`;
+  const list = container.querySelector('.history');
+  const previous = container.querySelector('[data-previous-page]');
+  const next = container.querySelector('[data-next-page]');
+  const status = container.querySelector('[role="status"]');
+
+  function renderPage() {
+    const start = (page - 1) * pageSize;
+    list.start = start + 1;
+    list.innerHTML = entries.slice(start, start + pageSize).map(renderEntry).join('');
+    if (!status) return;
+    status.textContent = `Page ${page} of ${pageCount}`;
+    previous.disabled = page === 1;
+    next.disabled = page === pageCount;
+  }
+
+  previous?.addEventListener('click', () => {
+    page -= 1;
+    renderPage();
+    if (previous.disabled) next.focus();
+  });
+  next?.addEventListener('click', () => {
+    page += 1;
+    renderPage();
+    if (next.disabled) previous.focus();
+  });
+  renderPage();
+}
+
+function renderComplianceHistory(modal, history, documentId) {
   const snapshot = (values) => `<strong>${escape(checklistStateLabels[values.state] ?? '—')}</strong>
     ${values.compliance_reasons.length ? `<div>${escape(values.compliance_reasons.join(', '))}</div>` : ''}
     ${values.compliance_details ? `<div class="compliance-history-text">${escape(values.compliance_details)}</div>` : ''}
     ${complianceDescription(values) ? '' : '<div class="muted">No compliance values recorded.</div>'}`;
-  const rows = entries.slice().reverse().map((entry) => `<li>
+  const entries = documentComplianceHistory(history, documentId).reverse();
+  renderHistoryList(modal.querySelector('[data-compliance-history-list]'), entries, (entry) => `<li>
     <div class="compliance-history-meta"><strong>Action date ${escape(entry.actual_on)}</strong>
       <span>${escape(entry.actor_name)}</span>
       <span>Recorded ${escape(manilaTime.format(new Date(entry.recorded_at)))} PHT</span></div>
     <dl class="definition-grid">
       <div><dt>Previous</dt><dd>${snapshot(entry.before)}</dd></div>
       <div><dt>Saved</dt><dd>${snapshot(entry.after)}</dd></div>
-    </dl></li>`).join('');
-  return `<details class="compliance-history"${open ? ' open' : ''}>
-    <summary>Compliance history</summary>
-    ${rows ? `<ol class="history">${rows}</ol>` : '<p class="muted">No saved compliance changes.</p>'}</details>`;
+    </dl></li>`, 'Compliance history', 'No saved compliance changes.');
 }
 
 function openDocumentDetails(modal, item, { draft, history, trigger, confirm }) {
   const heading = `<h2 id="document-dialog-title">${escape(checklistDocumentName(item))}</h2>`;
-  const historyMarkup = complianceHistoryPanel(documentComplianceHistory(history, item.id), !confirm);
+  const historyMarkup = `<details class="compliance-history"${confirm ? '' : ' open'}>
+    <summary>Compliance history</summary>
+    <div data-compliance-history-list></div>
+  </details>`;
   if (!confirm) {
     modal.innerHTML = `${heading}<form method="dialog" class="stack">${historyMarkup}
       <div class="actions"><button>Close</button></div></form>`;
+    renderComplianceHistory(modal, history, item.id);
     trigger.focus();
     modal.showModal();
     return;
@@ -945,6 +990,7 @@ function openDocumentDetails(modal, item, { draft, history, trigger, confirm }) 
       <div class="actions"><button type="submit" class="primary">OK</button>
         <button type="button" data-cancel-document>Cancel</button></div>
     </form>`;
+  renderComplianceHistory(modal, history, item.id);
   const form = modal.querySelector('form');
   bindPesoAmounts(form);
   const initial = JSON.stringify([...new FormData(form)]);
@@ -1034,29 +1080,28 @@ function changeDetails(changes, kind) {
   return `<details><summary>View changes</summary><ul class="changes">${lines.map((line) => `<li>${escape(line)}</li>`).join('')}</ul></details>`;
 }
 
-function historyPanel(history, transactionId, audit = true) {
-  const events = audit ? history.slice().reverse() : history;
-  return `<section id="transaction-history" class="panel"><h2>${audit ? 'Audit history' : 'Movement history'}</h2>
-    ${events.length ? `<ol class="history">${events.map((event) => {
-      const details = event.details ?? {};
-      const status = event.new_status
-        ? event.previous_status && event.previous_status !== event.new_status
-          ? `${event.previous_status} → ${event.new_status}` : event.new_status
-        : '';
-      return `<li><div class="history-entry">
-        <strong>${escape(actionLabels[event.kind])}</strong>
-        <div class="history-context"><span>${escape(event.actor_name)}</span>
-          <span>Action date ${escape(event.actual_on)}</span>
-          <span>Recorded ${escape(manilaTime.format(new Date(event.recorded_at)))} PHT</span>
-          ${status ? `<span>${escape(status)}</span>` : ''}</div>
-        </div>
-        ${details.remarks ? `<p>${escape(details.remarks)}</p>` : ''}
-        ${details.justification ? `<p><strong>Justification</strong> ${escape(details.justification)}</p>` : ''}
-        ${details.figures ? copyField('Certified amount in figures', details.figures) + copyField('Certified amount in words', details.words) : ''}
-        ${event.has_slip ? `<p><a href="/api/transactions/${transactionId}/slips/${event.id}" target="_blank" rel="noopener">Open printable suspension slip</a></p>` : ''}
-        ${changeDetails(details.changes ?? details.checklist_removals, event.kind)}</li>`;
-    }).join('')}</ol>` : '<p class="muted">No history recorded.</p>'}
-  </section>`;
+function renderTransactionHistory(record, audit) {
+  const events = audit ? record.history.slice().reverse() : record.history;
+  const label = audit ? 'Audit history' : 'Movement history';
+  renderHistoryList(screen.querySelector('#transaction-history-list'), events, (event) => {
+    const details = event.details ?? {};
+    const status = event.new_status
+      ? event.previous_status && event.previous_status !== event.new_status
+        ? `${event.previous_status} → ${event.new_status}` : event.new_status
+      : '';
+    return `<li><div class="history-entry">
+      <strong>${escape(actionLabels[event.kind])}</strong>
+      <div class="history-context"><span>${escape(event.actor_name)}</span>
+        <span>Action date ${escape(event.actual_on)}</span>
+        <span>Recorded ${escape(manilaTime.format(new Date(event.recorded_at)))} PHT</span>
+        ${status ? `<span>${escape(status)}</span>` : ''}</div>
+      </div>
+      ${details.remarks ? `<p>${escape(details.remarks)}</p>` : ''}
+      ${details.justification ? `<p><strong>Justification</strong> ${escape(details.justification)}</p>` : ''}
+      ${details.figures ? copyField('Certified amount in figures', details.figures) + copyField('Certified amount in words', details.words) : ''}
+      ${event.has_slip ? `<p><a href="/api/transactions/${record.id}/slips/${event.id}" target="_blank" rel="noopener">Open printable suspension slip</a></p>` : ''}
+      ${changeDetails(details.changes ?? details.checklist_removals, event.kind)}</li>`;
+  }, label, 'No history recorded.');
 }
 
 function transactionActions(record) {
@@ -1123,7 +1168,11 @@ function displayTransaction(record, {
   mount(`${backLink(`project/${record.project_id}`, record.project)}
     ${savedChecklist ? '<p class="muted">Latest saved checklist</p>' : ''}${summary}
     ${checklist}
-    ${historyPanel(record.history, record.id, audit)}`);
+    <section id="transaction-history" class="panel">
+      <h2>${audit ? 'Audit history' : 'Movement history'}</h2>
+      <div id="transaction-history-list"></div>
+    </section>`);
+  renderTransactionHistory(record, audit);
   if (audit) {
     const contents = screen.querySelector('.checklist-content');
     bindChecklistTabs(contents);
@@ -1356,7 +1405,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
       draft = remainingDraft;
       for (const item of record.checklist) documentDrafts.set(item.id, item);
       cacheChecklist();
-      screen.querySelector('#transaction-history').outerHTML = historyPanel(record.history, record.id);
+      renderTransactionHistory(record, true);
       showNotice('Checklist autosaved.');
     } else {
       refreshTransaction(updated, { store, draft: null });
