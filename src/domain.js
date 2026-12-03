@@ -1,6 +1,12 @@
 import { RequestError } from './database.js';
 import { parsePesoAmount } from '../public/peso-amount.js';
 
+export function requireRevision(current, submitted) {
+  if (current !== id(submitted, 'Record revision')) {
+    throw new RequestError(409, 'This record changed while you were editing. Review the current record before reapplying your changes.', 'revision');
+  }
+}
+
 export const types = {
   bac: 'BAC documentation',
   advance: 'Advance payment',
@@ -42,6 +48,14 @@ export function date(value, label, fallback = null) {
     throw new RequestError(400, `${label} must be a valid date.`);
   }
   return value;
+}
+
+export function addCalendarDays(start, days) {
+  if (!start || !Number.isSafeInteger(days)) return null;
+  const result = new Date(start);
+  result.setUTCDate(result.getUTCDate() + days);
+  if (!Number.isFinite(result.getTime()) || result.getUTCFullYear() > 9999) return null;
+  return result.toISOString().slice(0, 10);
 }
 
 export function id(value, label = 'Record') {

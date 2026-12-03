@@ -20,6 +20,22 @@ By default the app listens at `http://127.0.0.1:3000`. On the office host, set `
 
 If a reverse proxy terminates HTTPS, set `PACCO_ORIGIN` to the browser-facing origin, such as `https://audit.example.org`. The app uses that origin for form submissions and marks session cookies as secure when the origin uses HTTPS.
 
+## Live development preview
+
+With Node.js 22.9 or newer, set `PACCO_DEV_DATABASE_URL` in your shell or `.env` to a dedicated PostgreSQL database for development. Migrate it and create a development account with the commands above using the same URL as `DATABASE_URL`.
+
+```sh
+npm run dev
+```
+
+The dev server uses development fixtures, restarts on server code changes, and refreshes open pages when the code changes. In GitHub Codespaces, open the printed preview URL or the link for port `3000` in the **Ports** panel.
+
+To share a development preview from GitHub Codespaces, run `npm run dev:public`. It starts the same dev server, uses GitHub CLI to make the app port public, and prints the public URL. Use a development database with fixture data for the shared preview.
+
+When `PACCO_DEV_DATABASE_URL` points to the local `pacco_preview` database on port `55432`, `npm run dev:public` starts the existing Docker container `pacco-infra-audit-preview-db` if PostgreSQL is unavailable and waits for a database connection before launching the app.
+
+The public preview prints a terminal keep-alive every four minutes so GitHub Codespaces counts it as activity. The preview shuts down after 20 minutes of app inactivity. Loading the app, interacting with it in the browser, or making an API request resets the app timer. Background live-reload checks leave the timer unchanged. Run `npm run dev:public` again to reopen the preview.
+
 ## Checklists and slips
 
 New BAC documentation transactions start with the 62 requirements in [the supplied CSV](docs/BAC%20Documentation.csv). Each requirement begins as **Not Complied** and can be marked **Complied** or **N/A**. OBR has optional **Reference number** and **Amount (₱)** fields in its **Add details** dialog. Notice of Award, Performance Security, Duly notarized contract, Notice to Proceed, and CARI also have optional document fields. All requirements support optional remarks. Confirm dialog edits with **OK** or **Enter**.
@@ -30,9 +46,17 @@ When upgrading, stop the running app, run `npm run migrate`, then start the upda
 
 New retention claims default to **Contractor's request**, **Certificate of Final Acceptance**, and **Warranty Bond**. Enter the certificate's issuance date and the bond's effectivity date, surety name, amount covered, and reference number in **Add details**.
 
-Development fixtures use visibly labeled sample items for advance payment, progress billing, and final billing. Auditors can add requirements manually when no checklist is configured. Use the default suspension slip for development before the approved layout is configured.
+New advance payment transactions default to **COA Received Contract**, **Billboard Photo**, **Letter Request**, and **Advance Payment Bond**. The bond has the same optional **Add details** fields as Performance Security.
 
-Set `PACCO_CHECKLIST_FILE` to a local JSON file that maps transaction types to arrays of approved requirement labels. The keys are `bac`, `advance`, `progress`, `final`, and `retention`. A configured `bac` list takes precedence over the supplied CSV. A configured `retention` list takes precedence over the retention defaults. The app excludes the retired BAC requirement from configured lists as well. Validate the checklist against PACCO's approved reference before the official pilot.
+Progress billings include an **Amendments** checklist row. The row's **+** opens checklist details with the optional amendment fields alongside remarks. **OK** records a completed order and confirms the remarks into the checklist draft. The order's badge appears on the billing where it was entered, and the order also appears on the project's Amendments page.
+
+Use **Add details** to enter the Progress Billing document fields for Verified SWA, AIR, Time Elapsed & Work Accomplished, Certificate of Payment, Materials Test Report, Certificate of Material Testing, and Quality Control Assurance. Enter Certificate of Payment figures, including **Net Amount**, as shown on the source document.
+
+The database migration adds an **Amendments** row marked **N/A** to existing Progress Billing checklists that need one. Amendments saved before transaction tracking began remain available on the project's Amendments page.
+
+Development fixtures use visibly labeled sample items for final billing. Auditors can add requirements manually when no checklist is configured. Use the default suspension slip for development before the approved layout is configured.
+
+Set `PACCO_CHECKLIST_FILE` to a local JSON file that maps transaction types to arrays of approved requirement labels. The keys are `bac`, `advance`, `progress`, `final`, and `retention`. Configured lists take precedence over the supplied BAC CSV and the payment, billing, and retention defaults. The app excludes the retired BAC requirement from configured lists as well. Validate the checklist against PACCO's approved reference before the official pilot.
 
 Set `PACCO_SLIP_TEMPLATE_FILE` to a local HTML template prepared from the approved specimen. Use `{{requirements}}` for the item list and place `{{project}}`, `{{projectreference}}`, `{{transaction}}`, `{{type}}`, `{{date}}`, `{{issuer}}`, and `{{remarks}}` wherever the form calls for those values. Include print styles in the template so the saved slip retains its layout. Open a slip from audit history and use the browser's Print command.
 

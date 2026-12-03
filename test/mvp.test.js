@@ -222,7 +222,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(savedProject.contract_date, null);
     assert.equal(savedProject.contract_duration, null);
     assert.deepEqual(await success(`/projects/${project.id}`, { cookie: intake }), {
-      id: project.id, reference: fields.reference, title: fields.title, transactions: [],
+      id: project.id, reference: fields.reference, title: fields.title, project_status: 'On-going', transactions: [],
     });
     const body = {
       project_id: project.id, type: 'progress',
@@ -443,7 +443,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
         effectivity_date: '2026-11-02', surety_name: 'Test Surety', reference: 'PS-01',
         includes_after_completion: false,
       },
-      'Duly notarized contract': { issue_date: '2026-11-03', amount: '1234.50', duration: '90 calendar days' },
+      'Duly notarized contract': { issue_date: '2026-11-03', amount: '1234.50', duration: '90' },
       'Notice to Proceed': { issue_date: '2026-11-04', received_date: '2026-11-05' },
       "Contractor's All Risk Insurance (CARI)": { effectivity_date: '2026-11-05', surety_name: 'Test Insurer' },
     };
@@ -455,6 +455,10 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     });
     const saved = await success(`${path}/checklist`, patch({ revision: bac.revision, items }, otherAuditor));
     const reloaded = await success(path, { cookie: otherAuditor });
+    const project = await success(`/projects/${reloaded.project_id}`, { cookie: otherAuditor });
+    assert.deepEqual(project.bac_schedule, {
+      contract_duration: '90', ntp_received_date: '2026-11-05', deadline: '2027-02-03',
+    });
     for (const item of reloaded.checklist.filter((item) => item.field_definitions.length)) {
       assert.deepEqual(item.document_fields, values[item.label]);
     }
@@ -468,8 +472,158 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       items: [{ ...items[0], document_fields: { surety_name: 'Wrong document' } }],
     }, otherAuditor));
     assert.equal(invalid.status, 400);
+    const contract = items[documents.findIndex(({ label }) => label === 'Duly notarized contract')];
+    const invalidDuration = await request(`${path}/checklist`, patch({
+      revision: saved.revision,
+      items: [{ ...contract, document_fields: { duration: '90 calendar days' } }],
+    }, otherAuditor));
+    assert.equal(invalidDuration.status, 400);
     const unchanged = await success(`${path}/checklist`, patch({ revision: saved.revision, items }, otherAuditor));
     assert.equal(unchanged.revision, saved.revision);
+  });
+
+  await t.test('Project amendments enforce order types and update the running contract details', async () => {
+    const path = `/projects/${selfAssigned.project_id}`;
+    const endpoint = `${path}/amendments`;
+    const extension = {
+      type: 'extension', order_number: 'EO-01', order_date: '2026-11-07',
+      request_letter_date: '2026-11-06', extension_days: '10',
+    };
+    const suspension = { type: 'suspension', order_number: 'SO-01', order_date: '2026-11-10' };
+    const resumption = { type: 'resume', order_date: '2026-11-18' };
+    const variation = {
+      type: 'variation', order_number: 'VO-02', order_date: '2026-11-21',
+      extension_days: '0', revised_contract_amount: '1,000.03',
+    };
+    assert.equal((await request(endpoint, post(extension, intake))).status, 403);
+    for (const invalid of [
+      { ...extension, revised_contract_amount: '1100' },
+      { ...extension, extension_days: '0' },
+      { ...extension, request_letter_date: '2026-11-31' },
+      { ...suspension, extension_days: '1' },
+      resumption,
+      { ...resumption, order_date: '2026-11-31' },
+      { ...variation, revised_contract_amount: undefined },
+      { ...variation, type: ['extension', 'variation'] },
+    ]) {
+      assert.equal((await request(endpoint, post(invalid, auditor))).status, 400);
+    }
+
+    const add = (order) => success(endpoint, post(order, auditor), 201);
+    await add(extension);
+    assert.equal((await request(endpoint, post({ ...extension, order_number: ' eo-01 ' }, auditor))).status, 409);
+    const { contract_details: firstSuspension } = await add(suspension);
+    const suspensionId = firstSuspension.suspensions[0].id;
+    const { contract_details: withSecondSuspension } = await add({
+      ...suspension, order_number: 'SO-02', order_date: '2026-11-12',
+    });
+    const secondSuspensionId = withSecondSuspension.suspensions[1].id;
+    const foreignSuspension = await success(`/projects/${project.id}/amendments`, post(suspension, auditor), 201);
+    const resume = { ...resumption, suspension_id: suspensionId };
+    for (const invalid of [
+      { ...resume, order_number: 'RO-01' },
+      { ...resume, request_letter_date: '2026-11-09' },
+      { ...resume, order_date: '2026-11-09' },
+      { ...resume, suspension_id: firstSuspension.extensions[0].id },
+      { ...resume, suspension_id: foreignSuspension.contract_details.suspensions[0].id },
+    ]) {
+      assert.equal((await request(endpoint, post(invalid, auditor))).status, 400);
+    }
+    await add(resume);
+    assert.equal((await request(endpoint, post(resume, auditor))).status, 409);
+    await add(variation);
+    await add({
+      ...variation, order_number: 'VO-01', order_date: '2026-11-20',
+      extension_days: '3', revised_contract_amount: '1000.10',
+    });
+
+    const { contract_details: details } = await success(path, { cookie: supervisor });
+    assert.equal(details.original_contract_amount, '999.99');
+    assert.equal(details.revised_contract_amount, '1000.03');
+    assert.equal(details.commencement_date, '2026-11-05');
+    assert.equal(details.original_deadline, '2027-02-03');
+    assert.equal(details.revised_deadline, '2027-02-16');
+    assert.deepEqual(details.extensions.map(({ order_number, extension_days }) => [order_number, extension_days]), [['EO-01', 10]]);
+    assert.equal(details.extensions[0].request_letter_date, '2026-11-06');
+    assert.equal(details.suspensions[0].request_letter_date, null);
+    assert.deepEqual(details.suspensions.map(({ order_number }) => order_number), ['SO-01', 'SO-02']);
+    assert.deepEqual(details.resumptions.map(({ order_number, suspension_order_number, suspended_days }) =>
+      [order_number, suspension_order_number, suspended_days]), [[null, 'SO-01', 8]]);
+    assert.deepEqual(details.variation_orders.map(({ order_number, contract_amount_delta }) => [order_number, contract_amount_delta]), [
+      ['VO-01', '0.11'], ['VO-02', '-0.07'],
+    ]);
+    assert.equal((await success(path, { cookie: intake })).contract_details, undefined);
+
+    const editPath = (order) => `${endpoint}/${order.id}`;
+    const update = (order, fields) => success(
+      editPath(order), patch({ revision: order.revision, ...fields }, auditor),
+    );
+    const [savedExtension] = details.extensions;
+    const [savedSuspension] = details.suspensions;
+    const [savedResume] = details.resumptions;
+    const [, savedVariation] = details.variation_orders;
+    const longerExtension = {
+      type: 'extension', order_number: 'EO-01 revised', order_date: extension.order_date, extension_days: '12',
+    };
+    assert.equal((await request(editPath(savedExtension), patch({
+      ...longerExtension, revision: savedExtension.revision,
+    }, intake))).status, 403);
+    assert.equal((await request(`/projects/${project.id}/amendments/${savedExtension.id}`, patch({
+      ...longerExtension, revision: savedExtension.revision,
+    }, auditor))).status, 404);
+    await update(savedExtension, longerExtension);
+    assert.equal((await request(editPath(savedExtension), patch({
+      ...extension, revision: savedExtension.revision,
+    }, auditor))).status, 409);
+    for (const invalid of [
+      { ...suspension, order_date: '2026-11-19' },
+      { ...suspension, type: 'extension', extension_days: '1' },
+    ]) {
+      assert.equal((await request(editPath(savedSuspension), patch({
+        ...invalid, revision: savedSuspension.revision,
+      }, auditor))).status, 409);
+    }
+    const { contract_details: renamed } = await update(savedSuspension, {
+      ...suspension, order_number: 'SO-01 revised', order_date: '2026-11-11', request_letter_date: '2026-11-09',
+    });
+    assert.equal(renamed.suspensions[0].request_letter_date, '2026-11-09');
+    assert.equal(renamed.resumptions[0].suspension_order_number, 'SO-01 revised');
+    assert.equal(renamed.resumptions[0].suspended_days, 7);
+    await update(savedResume, { ...resume, order_date: '2026-11-19' });
+    assert.equal((await request(editPath(savedVariation), patch({
+      ...variation, order_number: 'vo-01', revision: savedVariation.revision,
+    }, auditor))).status, 409);
+    const { contract_details: edited } = await update(savedVariation, {
+      ...variation, extension_days: '1', revised_contract_amount: '1100.00', request_letter_date: '2026-11-20',
+    });
+    assert.equal(edited.extensions[0].id, savedExtension.id);
+    assert.equal(edited.extensions[0].order_number, 'EO-01 revised');
+    assert.equal(edited.extensions[0].extension_days, 12);
+    assert.equal(edited.extensions[0].request_letter_date, '2026-11-06');
+    assert.equal(edited.suspensions[0].order_date, '2026-11-11');
+    assert.equal(edited.resumptions[0].order_date, '2026-11-19');
+    assert.equal(edited.resumptions[0].suspended_days, 8);
+    assert.equal(edited.revised_contract_amount, '1100.00');
+    assert.equal(edited.variation_orders[1].request_letter_date, '2026-11-20');
+    assert.equal(edited.revised_deadline, '2027-02-19');
+    const { contract_details: cleared } = await update(edited.extensions[0], { ...longerExtension, request_letter_date: '' });
+    assert.equal(cleared.extensions[0].request_letter_date, null);
+
+    const { rows: [legacy] } = await db.pool.query(`
+      INSERT INTO amendments (project_id, type, order_number, order_date, recorded_by)
+      VALUES ($1, 'resume', 'RO-legacy', '2026-11-20', $2) RETURNING id, revision
+    `, [selfAssigned.project_id, credentials['auditor-a']]);
+    const { contract_details: withLegacy } = await success(path, { cookie: supervisor });
+    assert.equal(withLegacy.resumptions[1].suspension_order_number, null);
+    assert.equal(withLegacy.resumptions[1].suspended_days, null);
+    const { contract_details: linkedLegacy } = await update(legacy, {
+      ...resumption, order_date: '2026-11-20', suspension_id: secondSuspensionId,
+    });
+    assert.equal(linkedLegacy.resumptions[1].order_number, null);
+    assert.equal(linkedLegacy.resumptions[1].suspension_order_number, 'SO-02');
+    assert.equal(linkedLegacy.resumptions[1].suspended_days, 8);
+    const { rows: [retainedLegacy] } = await db.pool.query('SELECT order_number FROM amendments WHERE id = $1', [legacy.id]);
+    assert.equal(retainedLegacy.order_number, 'RO-legacy');
   });
 
   await t.test('Retention claims start with three requirements and save certificate and bond details', async () => {
@@ -514,10 +668,35 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
   await t.test('AC-02 project transactions, restricted intake history, and audited project corrections', async () => {
     const { transactions } = await success(`/projects/${project.id}`, { cookie: otherAuditor });
     assert.ok(transactions.some((item) => item.id === record.id && item.type === 'progress'));
-    assert.equal((await success(txPath(), { cookie: otherAuditor })).checklist.length, 2);
+    const progress = await success(txPath(), { cookie: otherAuditor });
+    assert.deepEqual(progress.checklist.map(({ label }) => label), [
+      'Contractor SWA', 'Verified SWA', 'AIR', 'Progress Photos', 'Time Elapsed & Work Accomplished',
+      'Certificate of Payment', 'Actual PERT/CPM/S-Curves', 'Materials Test Report',
+      'Certificate of Material Testing', 'Quality Control Assurance', 'Previous Vouchers with SWA/AIR', 'Amendments',
+    ]);
+    assert.ok(progress.checklist.every(({ state, custom }) => state === 'Unchecked' && !custom));
+    const order = { type: 'extension', order_number: 'PB-EO-1', order_date: '2026-11-12', extension_days: '1,003' };
+    const amendmentsPath = `${txPath()}/amendments`;
+    await success(`/projects/${project.id}/amendments`, post({ ...order, order_number: 'PROJECT-EO' }, auditor), 201);
+    assert.equal((await request(amendmentsPath, post({ ...order, actor_id: credentials['auditor-a'] }, otherAuditor))).data.code,
+      'session_account');
+    assert.equal((await request(amendmentsPath, post(order, intake))).status, 403);
+    const savedOrders = await success(amendmentsPath, post({ ...order, actor_id: credentials['auditor-a'] }, auditor), 201);
+    assert.deepEqual(savedOrders.map(({ order_number }) => order_number), [order.order_number]);
+    const updatedProgress = await success(txPath(), { cookie: otherAuditor });
+    assert.equal(updatedProgress.revision, progress.revision);
+    assert.deepEqual(updatedProgress.checklist, progress.checklist);
+    assert.deepEqual(updatedProgress.amendments, savedOrders);
+    const otherBilling = await success(`/transactions/${duplicateRegistration.id}`, { cookie: otherAuditor });
+    assert.deepEqual(otherBilling.amendments, []);
+    const projectOrders = await success(`/projects/${project.id}`, { cookie: auditor });
+    assert.deepEqual(projectOrders.contract_details.extensions.map(({ order_number }) => order_number),
+      ['PROJECT-EO', order.order_number]);
+    assert.equal(projectOrders.contract_details.extensions.at(-1).extension_days, 1003);
     const summary = await success(txPath(), { cookie: intake });
     assert.equal(summary.checklist, undefined);
-    assert.equal(summary.items_needing_compliance, 2);
+    assert.equal(summary.amendments, undefined);
+    assert.equal(summary.items_needing_compliance, progress.checklist.length);
     assert.equal(summary.history[0].details, undefined);
     assert.equal((await request(`${txPath()}/checklist`, patch({ revision: summary.revision }, intake))).status, 403);
     const current = await success(`/projects/${project.id}`, { cookie: supervisor });
@@ -547,6 +726,64 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     }, auditor))).status, 409);
 
     assert.equal((await success(`/projects/${project.id}`, { cookie: intake })).contractor, undefined);
+  });
+
+  await t.test('Progress Billing document details preserve dates, signed slippage, and manual amounts', async () => {
+    const path = `/transactions/${duplicateRegistration.id}`;
+    const billing = await success(path, { cookie: auditor });
+    const values = {
+      'Verified SWA': { date: '2026-11-12', start_date: '2026-10-01', end_date: '2026-10-31', progress: '52.25', amount: '500000.00' },
+      AIR: { date: '2026-11-14', progress: '51.50' },
+      'Time Elapsed & Work Accomplished': { time_elapsed: '1057.25', slippage: '-1005.75' },
+      'Certificate of Payment': {
+        gross: '500000.00', liquidated_damage: '50.00', recoupment: '5000.00', retention: '10000.00',
+        vat: '20000.00', ewt: '9000.00', accounts_payable: '2500.00', net_amount: '450000.25',
+      },
+      'Materials Test Report': { date: '2026-11-01' },
+      'Certificate of Material Testing': { date_issued: '2026-11-02' },
+      'Quality Control Assurance': { start_date: '2026-10-01', end_date: '2026-10-31' },
+    };
+    const items = billing.checklist.filter(({ field_definitions }) => field_definitions.length).map((item) => {
+      assert.deepEqual(item.field_definitions.map(({ key }) => key), Object.keys(values[item.label]));
+      return { id: item.id, state: item.state, document_fields: values[item.label] };
+    });
+    assert.equal(items.length, Object.keys(values).length);
+    const save = (entries) => patch({ revision: billing.revision, items: entries }, auditor);
+    const air = items.find(({ document_fields }) => document_fields === values.AIR);
+    for (const document_fields of [
+      { progress: '-1' }, { progress: '100.01' }, { progress: '51.555' }, { date: '2026-02-29' }, { gross: '1.00' },
+    ]) {
+      assert.equal((await request(`${path}/checklist`, save([{ ...air, document_fields }]))).status, 400);
+    }
+    air.document_fields = { ...values.AIR, progress: '51.5' };
+    const elapsed = items.find(({ document_fields }) => document_fields === values['Time Elapsed & Work Accomplished']);
+    assert.equal((await request(`${path}/checklist`, save([
+      { ...elapsed, document_fields: { time_elapsed: '10,57.25' } },
+    ]))).status, 400);
+    elapsed.document_fields = { time_elapsed: '1,057.25', slippage: '-1,005.75' };
+    await success(`${path}/checklist`, save(items));
+    const reloaded = await success(path, { cookie: auditor });
+    for (const item of reloaded.checklist.filter(({ field_definitions }) => field_definitions.length)) {
+      assert.deepEqual(item.document_fields, values[item.label]);
+    }
+    assert.equal(reloaded.history.at(-1).details.changes.length, items.length);
+  });
+
+  await t.test('The Progress Billing upgrade adds a single Amendments row to older checklists', async () => {
+    const path = `/transactions/${duplicateRegistration.id}`;
+    await db.pool.query("DELETE FROM checklist_items WHERE transaction_id = $1 AND label = 'Amendments'", [
+      duplicateRegistration.id,
+    ]);
+    const before = await success(path, { cookie: auditor });
+    await migrate(db);
+    await migrate(db);
+    const upgraded = await success(path, { cookie: auditor });
+    const amendmentRows = upgraded.checklist.filter(({ label }) => label === 'Amendments');
+    assert.equal(amendmentRows.length, 1);
+    assert.equal(amendmentRows[0].state, 'N/A');
+    assert.equal(upgraded.revision, before.revision + 1);
+    assert.equal(upgraded.history.at(-1).details.changes[0].after.id, amendmentRows[0].id);
+    assert.deepEqual(upgraded.amendments, []);
   });
 
   await t.test('Browser checklist saves are attributed only to the expected signed-in auditor', async () => {
@@ -579,7 +816,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       revision: record.revision,
       items: [
         { id: record.checklist[0].id, state: 'Checked', compliance_reasons: ['Has discrepancy'] },
-        { id: record.checklist[1].id, state: 'N/A' },
+        ...record.checklist.slice(1).map(({ id }) => ({ id, state: 'N/A' })),
       ],
       new_label: 'Development fixture <custom requirement>',
       actual_on: '2026-11-10',

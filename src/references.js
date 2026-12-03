@@ -70,6 +70,20 @@ export function escapeHtml(value) {
 
 export async function loadReferences(env = process.env) {
   const checklists = {
+    advance: ['COA Received Contract', 'Billboard Photo', 'Letter Request', 'Advance Payment Bond'],
+    progress: [
+      'Contractor SWA',
+      'Verified SWA',
+      'AIR',
+      'Progress Photos',
+      'Time Elapsed & Work Accomplished',
+      'Certificate of Payment',
+      'Actual PERT/CPM/S-Curves',
+      'Materials Test Report',
+      'Certificate of Material Testing',
+      'Quality Control Assurance',
+      'Previous Vouchers with SWA/AIR',
+    ],
     retention: ["Contractor's request", 'Certificate of Final Acceptance', 'Warranty Bond'],
   };
   if (env.PACCO_CHECKLIST_FILE) {
@@ -88,6 +102,9 @@ export async function loadReferences(env = process.env) {
     for (const type of Object.keys(types).filter((key) => key !== 'bac')) {
       checklists[type] ??= ['Development fixture — sample requirement A', 'Development fixture — sample requirement B'];
     }
+  }
+  if (!checklists.progress.some((label) => label.toLowerCase() === 'amendments')) {
+    checklists.progress.push('Amendments');
   }
   if (!Object.hasOwn(checklists, 'bac')) {
     const source = await readFile(new URL('../docs/BAC Documentation.csv', import.meta.url), 'utf8');

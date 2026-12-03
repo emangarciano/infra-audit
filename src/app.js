@@ -1,10 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { createAmendment, updateAmendment } from './amendments.js';
 import { authenticate, logIn, logOut, setSessionCookie } from './auth.js';
 import { RequestError } from './database.js';
 import { amount, amountForCopy, auditRoles, id, oneOf, registerRoles, roles } from './domain.js';
 import {
-  actOnTransaction, correctProject, correctTransaction, createProject, createTransaction,
+  actOnTransaction, addTransactionAmendment, correctProject, correctTransaction, createProject, createTransaction,
   listContractors, listProjects, listTransactions, lookups, readProject, readSlip, readTransaction, saveChecklist,
 } from './register.js';
 
@@ -34,7 +35,7 @@ function browserOrigin(value) {
   return url;
 }
 
-export function createApp(database, references, { origin } = {}) {
+export function createApp(database, references, { origin, preview } = {}) {
   const configuredOrigin = browserOrigin(origin);
   const secureOrigin = configuredOrigin?.protocol === 'https:';
   const app = express();
@@ -49,7 +50,8 @@ export function createApp(database, references, { origin } = {}) {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       const origin = req.get('origin');
       const expectedOrigin = configuredOrigin?.origin ?? `${req.protocol}://${req.get('host')}`;
-      if (req.get('sec-fetch-site') === 'cross-site' || (origin && origin !== expectedOrigin)) {
+      if (req.get('sec-fetch-site') === 'cross-site' ||
+          (origin && origin !== expectedOrigin && !preview?.acceptsOrigin(req, origin))) {
         return next(new RequestError(403, 'Submit forms from the audit application.'));
       }
       if (!req.is('application/json')) {
@@ -100,6 +102,18 @@ export function createApp(database, references, { origin } = {}) {
     readProject(client, user, id(req.params.id))));
   app.patch('/api/projects/:id', handle(auditRoles, (client, user, req) =>
     correctProject(client, user, id(req.params.id), payload(req))));
+  app.post('/api/projects/:id/amendments', handle(auditRoles, async (client, user, req) => {
+    const projectId = id(req.params.id);
+    const body = payload(req);
+    requireExpectedAccount(user, body.actor_id);
+    await createAmendment(client, user, projectId, body);
+    return readProject(client, user, projectId);
+  }, 201));
+  app.patch('/api/projects/:id/amendments/:amendmentId', handle(auditRoles, async (client, user, req) => {
+    const projectId = id(req.params.id);
+    await updateAmendment(client, projectId, id(req.params.amendmentId, 'Amendment'), payload(req));
+    return readProject(client, user, projectId);
+  }));
   app.get('/api/transactions', handle(registerRoles, (client, _user, req) =>
     listTransactions(client, req.query)));
   app.post('/api/transactions', handle(registerRoles, (client, user, req) =>
@@ -115,6 +129,11 @@ export function createApp(database, references, { origin } = {}) {
     requireExpectedAccount(user, body.actor_id);
     return saveChecklist(client, user, id(req.params.id), body);
   }));
+  app.post('/api/transactions/:id/amendments', handle(auditRoles, (client, user, req) => {
+    const body = payload(req);
+    requireExpectedAccount(user, body.actor_id);
+    return addTransactionAmendment(client, user, id(req.params.id), body);
+  }, 201));
   app.post('/api/transactions/:id/actions/:kind', handle(registerRoles, (client, user, req) => {
     const actions = user.role === 'intake' ? ['resubmit'] : ['start', 'suspend', 'resubmit', 'resume', 'certify', 'void'];
     if (!actions.includes(req.params.kind)) throw new RequestError(403, 'Your role cannot record this action.');
@@ -127,6 +146,7 @@ export function createApp(database, references, { origin } = {}) {
     return value === null ? {} : amountForCopy(value);
   }));
 
+  preview?.mount(app);
   app.use(express.static(publicFiles));
   app.use((_req, _res, next) => next(new RequestError(404, 'Page not found.')));
   app.use((error, _req, res, _next) => {

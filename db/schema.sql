@@ -69,6 +69,36 @@ BEGIN
 END;
 $$;
 
+CREATE TABLE IF NOT EXISTS amendments (
+    id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id integer NOT NULL REFERENCES projects,
+    type text NOT NULL CHECK (type IN ('extension', 'suspension', 'resume', 'variation')),
+    order_number text CHECK (btrim(order_number) <> ''),
+    order_date date NOT NULL,
+    extension_days integer,
+    revised_contract_amount numeric(15, 2),
+    recorded_by integer NOT NULL REFERENCES accounts,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CHECK (
+        (type = 'extension' AND extension_days IS NOT NULL AND extension_days > 0
+            AND revised_contract_amount IS NULL)
+        OR (type IN ('suspension', 'resume') AND extension_days IS NULL AND revised_contract_amount IS NULL)
+        OR (type = 'variation' AND extension_days IS NOT NULL AND extension_days >= 0
+            AND revised_contract_amount IS NOT NULL AND revised_contract_amount >= 0)
+    )
+);
+ALTER TABLE amendments
+    ALTER COLUMN order_number DROP NOT NULL,
+    DROP CONSTRAINT IF EXISTS amendment_order_number_required,
+    ADD CONSTRAINT amendment_order_number_required CHECK (type = 'resume' OR order_number IS NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS amendment_order_number ON amendments (project_id, type, lower(order_number));
+ALTER TABLE amendments ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1;
+ALTER TABLE amendments ADD COLUMN IF NOT EXISTS suspension_id integer REFERENCES amendments (id);
+ALTER TABLE amendments ADD COLUMN IF NOT EXISTS request_letter_date date
+    CHECK (type <> 'resume' OR request_letter_date IS NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS amendment_resumption_by_suspension ON amendments (suspension_id)
+    WHERE suspension_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS transactions (
     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     project_id integer NOT NULL REFERENCES projects,
@@ -81,6 +111,9 @@ CREATE TABLE IF NOT EXISTS transactions (
 );
 
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS obligation_request_reference text;
+ALTER TABLE amendments ADD COLUMN IF NOT EXISTS transaction_id integer REFERENCES transactions;
+CREATE INDEX IF NOT EXISTS amendment_transaction ON amendments (transaction_id)
+    WHERE transaction_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS checklist_items (
     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -162,3 +195,23 @@ SELECT project_id, transaction_id, 'checklist', 'Database migration',
        ) ORDER BY id))
 FROM removed_items
 GROUP BY project_id, transaction_id;
+
+WITH revised_transactions AS (
+    UPDATE transactions t SET revision = revision + 1
+    WHERE type = 'progress' AND NOT EXISTS (
+        SELECT 1 FROM checklist_items i WHERE i.transaction_id = t.id
+        AND NOT i.custom AND lower(btrim(i.label)) = 'amendments'
+    )
+    RETURNING id, project_id
+), added_items AS (
+    INSERT INTO checklist_items (transaction_id, label, state)
+    SELECT id, 'Amendments', 'N/A' FROM revised_transactions
+    RETURNING *
+)
+INSERT INTO audit_events (project_id, transaction_id, kind, actor_name, actual_on, details)
+SELECT t.project_id, i.transaction_id, 'checklist', 'Database migration',
+       (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila')::date,
+       jsonb_build_object('changes', jsonb_build_array(jsonb_build_object(
+           'before', NULL, 'after', to_jsonb(i) - 'transaction_id'
+       )))
+FROM added_items i JOIN revised_transactions t ON t.id = i.transaction_id;

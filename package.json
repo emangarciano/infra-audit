@@ -8,6 +8,9 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
+    "dev": "node --env-file-if-exists=.env --watch --watch-preserve-output src/server.js --dev",
+    "predev:public": "node --env-file-if-exists=.env ops/start-preview-database.js",
+    "dev:public": "npm run dev -- --public-preview",
     "migrate": "node ops/manage.js migrate",
     "accounts": "node ops/manage.js",
     "test": "node --test",

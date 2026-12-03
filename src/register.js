@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { complianceDescription, complianceReasons } from '../public/checklist-compliance.js';
+import { createAmendment, readContractDetails, readTransactionAmendments } from './amendments.js';
 import { checklistFields, updateDocumentFields } from './bac-fields.js';
 import { RequestError } from './database.js';
 import {
-  amount, amountForCopy, auditRoles, checklistStates, date, id, movementKinds,
-  oneOf, statusNames, text, today, types,
+  addCalendarDays, amount, amountForCopy, auditRoles, checklistStates, date, id, movementKinds,
+  oneOf, requireRevision, statusNames, text, today, types,
 } from './domain.js';
 import { groupBacChecklist, renderSlip } from './references.js';
 
@@ -87,12 +88,6 @@ function diff(before, after) {
 
 function obligationRequestReference(value) {
   return text(value, 'Obligation request reference', 200);
-}
-
-function requireRevision(current, submitted) {
-  if (current !== id(submitted, 'Record revision')) {
-    throw new RequestError(409, 'This record changed while you were editing. Review the current record before reapplying your changes.', 'revision');
-  }
 }
 
 async function event(client, user, record, kind, options = {}) {
@@ -182,6 +177,12 @@ export async function createProject(client, user, body) {
   return result.rows[0];
 }
 
+function projectDeadline(receivedDate, duration) {
+  if (!receivedDate || duration == null || duration === '') return null;
+  const days = Number(duration);
+  return days < 0 ? null : addCalendarDays(receivedDate, days);
+}
+
 export async function readProject(client, user, projectId) {
   const intake = user.role === 'intake';
   const query = intake
@@ -194,12 +195,33 @@ export async function readProject(client, user, projectId) {
     WHERE t.project_id = $2 ORDER BY movement.id DESC
   `, [movementKinds, projectId]);
   const transactions = rows.map((row) => intake ? summary(row) : { ...summary(row), notes: row.notes });
-  if (intake) return { ...project, transactions };
+  const finalBillingIds = rows.filter((row) => row.type === 'final' && !row.voided).map(({ id }) => id);
+  const completion = finalBillingIds.length ? await client.query(`
+    SELECT 1 FROM checklist_items
+    WHERE transaction_id = ANY($1::int[]) AND state = 'Checked'
+      AND lower(btrim(label)) = 'certificate of completion'
+    LIMIT 1
+  `, [finalBillingIds]) : null;
+  const project_status = completion?.rowCount ? 'Complete' : 'On-going';
+  if (intake) return { ...project, project_status, transactions };
+  const bac = rows.reduce((latest, row) =>
+    row.type === 'bac' && !row.voided && (!latest || row.id > latest.id) ? row : latest, null);
+  const documents = bac ? (await checklist(client, bac.id)).filter((item) => !item.custom && item.state !== 'N/A') : [];
+  const contract = documents.find((item) => checklistFields('bac', item).some(({ key }) => key === 'duration'));
+  const ntp = documents.find((item) => item.label.toLowerCase() === 'notice to proceed');
+  const duration = contract?.document_fields.duration ?? null;
+  const receivedDate = ntp?.document_fields.received_date ?? null;
+  const bac_schedule = {
+    contract_duration: duration,
+    ntp_received_date: receivedDate,
+    deadline: projectDeadline(receivedDate, duration),
+  };
+  const contract_details = await readContractDetails(client, project, bac_schedule);
   const history = await client.query(`
     SELECT ${eventColumns} FROM audit_events
     WHERE project_id = $1 AND transaction_id IS NULL ORDER BY id
   `, [projectId]);
-  return { ...project, transactions, history: history.rows };
+  return { ...project, project_status, transactions, bac_schedule, contract_details, history: history.rows };
 }
 
 export async function correctProject(client, user, projectId, body) {
@@ -335,9 +357,20 @@ export async function readTransaction(client, user, transactionId) {
   }
   const items = await checklist(client, transactionId);
   const orderedItems = record.type === 'bac' ? groupBacChecklist(items) : items;
-  return { ...record, history, checklist: orderedItems.map((item) => ({
+  const amendments = record.type === 'progress' ? await readTransactionAmendments(client, transactionId) : undefined;
+  return { ...record, history, amendments, checklist: orderedItems.map((item) => ({
     ...item, field_definitions: checklistFields(record.type, item),
   })) };
+}
+
+export async function addTransactionAmendment(client, user, transactionId, body) {
+  await client.query('SELECT id FROM transactions WHERE id = $1 FOR SHARE', [transactionId]);
+  const record = await findTransaction(client, transactionId);
+  if (record.type !== 'progress' || record.voided) {
+    throw new RequestError(409, 'Amendments can be added to active Progress Billing transactions only.');
+  }
+  await createAmendment(client, user, record.project_id, body, transactionId);
+  return readTransactionAmendments(client, transactionId);
 }
 
 async function openForChange(client, transactionId, revision) {
@@ -419,9 +452,7 @@ export async function saveChecklist(client, user, transactionId, body) {
     changes.push({ before: null, after: saved.rows[0] });
   }
   if (changes.length) {
-    await event(client, user, record, 'checklist', {
-      actualOn: date(body.actual_on, 'Action date', today()), details: { changes },
-    });
+    await event(client, user, record, 'checklist', { details: { changes } });
     await incrementRevision(client, transactionId);
   }
   return readTransaction(client, user, transactionId);

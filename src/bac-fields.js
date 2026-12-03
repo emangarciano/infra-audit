@@ -1,7 +1,13 @@
+import { parseGroupedNumber } from '../public/grouped-number.js';
+import { parseProgressPercentage } from '../public/progress-percentage.js';
 import { RequestError } from './database.js';
 import { amount, date, oneOf, text } from './domain.js';
 
 const fields = {
+  date: { label: 'Date', kind: 'date' },
+  start_date: { label: 'Start date', kind: 'date' },
+  end_date: { label: 'End date', kind: 'date' },
+  date_issued: { label: 'Date issued', kind: 'date' },
   issue_date: { label: 'Issue date', kind: 'date' },
   issuance_date: { label: 'Issuance date', kind: 'date' },
   received_date: { label: 'Received date', kind: 'date' },
@@ -12,19 +18,47 @@ const fields = {
   reference: { label: 'Reference', kind: 'text' },
   reference_number: { label: 'Reference number', kind: 'text' },
   includes_after_completion: { label: 'Includes after completion', kind: 'boolean' },
-  duration: { label: 'Duration', kind: 'text' },
+  duration: { label: 'Duration', kind: 'number' },
+  progress: { label: 'Progress %', kind: 'progress-percentage' },
+  time_elapsed: { label: 'Time elapsed', kind: 'number' },
+  slippage: { label: 'Slippage', kind: 'signed-number' },
+  gross: { label: 'Gross', kind: 'amount' },
+  liquidated_damage: { label: 'Liquidated Damage', kind: 'amount' },
+  recoupment: { label: 'Recoupment', kind: 'amount' },
+  retention: { label: 'Retention', kind: 'amount' },
+  vat: { label: '5% VAT', kind: 'amount' },
+  ewt: { label: '2% EWT', kind: 'amount' },
+  accounts_payable: { label: 'Accounts Payable', kind: 'amount' },
+  net_amount: { label: 'Net Amount', kind: 'amount' },
 };
+
+const performanceSecurityFields = ['effectivity_date', 'surety_name', 'reference', 'includes_after_completion'];
 
 const documents = {
   bac: new Map([
     ['obr', ['reference_number', 'amount']],
     ['notice of award', ['issue_date', 'received_date', 'amount']],
-    ['performance security', ['effectivity_date', 'surety_name', 'reference', 'includes_after_completion']],
+    ['performance security', performanceSecurityFields],
     ['duly notarized contract', ['issue_date', 'amount', 'duration']],
     ['contract', ['issue_date', 'amount', 'duration']],
     ['notice to proceed', ['issue_date', 'received_date']],
     ["contractor's all risk insurance (cari)", ['effectivity_date', 'surety_name']],
     ['cari', ['effectivity_date', 'surety_name']],
+  ]),
+  advance: new Map([
+    ['advance payment bond', performanceSecurityFields],
+  ]),
+  progress: new Map([
+    ['verified swa', ['date', 'start_date', 'end_date', 'progress', 'amount']],
+    ['air', ['date', 'progress']],
+    ['time elapsed & work accomplished', ['time_elapsed', 'slippage']],
+    ['time elapsed', ['time_elapsed', 'slippage']],
+    ['certificate of payment', [
+      'gross', 'liquidated_damage', 'recoupment', 'retention', 'vat', 'ewt', 'accounts_payable', 'net_amount',
+    ]],
+    ['materials test report', ['date']],
+    ['certificate of material testing', ['date_issued']],
+    ['quality control assurance', ['start_date', 'end_date']],
   ]),
   retention: new Map([
     ['certificate of final acceptance', ['issuance_date']],
@@ -37,10 +71,27 @@ export function checklistFields(type, item) {
   return (keys ?? []).map((key) => ({ key, ...fields[key] }));
 }
 
+function decimal(value, label, signed = false) {
+  const input = text(typeof value === 'number' ? String(value) : value, label);
+  if (input === null) return null;
+  const parsed = parseGroupedNumber(input, { signed });
+  if (parsed === undefined) {
+    throw new RequestError(400, `${label} must be ${signed ? 'a number' : 'a non-negative number'}.`);
+  }
+  return text(parsed, label, 240);
+}
+
 const validate = {
   date,
   amount,
   text: (value, label) => text(value, label, 240),
+  number: decimal,
+  'progress-percentage': (value) => {
+    const { value: formatted, error } = parseProgressPercentage(value);
+    if (error) throw new RequestError(400, error);
+    return formatted;
+  },
+  'signed-number': (value, label) => decimal(value, label, true),
   boolean: (value, label) => value === null ? null : oneOf(value, [true, false], label),
 };
 
@@ -53,6 +104,7 @@ export function updateDocumentFields(current, input, definitions) {
   for (const [key, value] of Object.entries(input)) {
     const definition = definitions.find((field) => field.key === key);
     if (!definition) throw new RequestError(400, 'Unexpected field for this checklist item.');
+    if (value === current[key]) continue;
     const normalized = validate[definition.kind](value, definition.label);
     if (normalized === null) delete updated[key];
     else updated[key] = normalized;

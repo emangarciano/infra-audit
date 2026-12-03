@@ -1,4 +1,6 @@
 import { parsePesoAmount } from './peso-amount.js';
+import { formatGroupedNumber, parseGroupedNumber } from './grouped-number.js';
+import { parseProgressPercentage } from './progress-percentage.js';
 import { complianceDescription, complianceReasons, documentComplianceHistory } from './checklist-compliance.js';
 import { applyChecklistEdits, checklistDraftStore, checklistItemEdit, checklistSaveItems } from './checklist-draft.js';
 
@@ -14,7 +16,13 @@ const manilaTime = new Intl.DateTimeFormat('en-PH', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Manila',
 });
 const pesoCurrency = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
-const pesoAmountAttributes = 'inputmode="decimal" maxlength="23" data-peso-amount';
+const pesoDelta = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', signDisplay: 'exceptZero' });
+const pesoAmountAttributes = 'inputmode="decimal" maxlength="23" data-numeric="amount"';
+const amendmentTypes = [
+  ['extension', 'Extension Order'], ['suspension', 'Suspension Order'],
+  ['resume', 'Resume Order'], ['variation', 'Variation Order'],
+];
+const amendmentLabels = Object.fromEntries(amendmentTypes);
 const roleNames = {
   intake: 'Administrative staff', auditor: 'Auditor', supervisor: 'Supervisor', 'system-admin': 'System administrator',
 };
@@ -87,25 +95,81 @@ function field(label, name, value = '', attributes = '', kind = 'text') {
   return `<label>${escape(label)}<input name="${name}" type="${kind}" value="${escape(value)}" ${attributes}></label>`;
 }
 
-function bindPesoAmounts(form) {
-  for (const input of form.querySelectorAll('[data-peso-amount]')) {
+function numericInputValue(input) {
+  const raw = input.value.trim();
+  if (!raw) return { value: '' };
+  const kind = input.dataset.numeric;
+  if (kind === 'amount') {
+    const { value } = parsePesoAmount(raw);
+    return value === undefined ? { error: 'Enter a peso amount with at most 13 whole digits and two decimal places.' } : { value };
+  }
+  if (kind === 'progress-percentage') return parseProgressPercentage(raw);
+  const signed = kind === 'signed-number';
+  const whole = kind === 'extension-days';
+  const value = parseGroupedNumber(raw, { signed, whole });
+  if (whole && (value === undefined || Number(value) < Number(input.dataset.minimum) || Number(value) > 2147483647)) {
+    return { error: `Enter a whole number from ${input.dataset.minimum} to 2,147,483,647.` };
+  }
+  if (value === undefined || value.length > 240) {
+    return { error: signed ? 'Enter a number with correctly placed commas.' : 'Enter a non-negative number with correctly placed commas.' };
+  }
+  return { value };
+}
+
+function formatNumericInput(input) {
+  const { value } = numericInputValue(input);
+  if (value !== undefined) input.value = formatGroupedNumber(value);
+}
+
+function validateNumericInput(input) {
+  input.setCustomValidity(numericInputValue(input).error ?? '');
+}
+
+function groupNumericEdit(input, regroup, movePastSeparator) {
+  const raw = input.value;
+  const kind = input.dataset.numeric;
+  const whole = kind === 'extension-days';
+  const trailingPoint = !whole && raw.endsWith('.') ? '.' : '';
+  const digits = trailingPoint ? raw.slice(0, -1) : raw;
+  const value = parseGroupedNumber(regroup ? digits.replaceAll(',', '') : digits, {
+    signed: kind === 'signed-number', whole,
+  });
+  if (value === undefined) return false;
+
+  const formatted = formatGroupedNumber(value) + trailingPoint;
+  if (formatted !== raw) {
+    const position = (offset) => {
+      const characters = raw.slice(0, offset).replaceAll(',', '').length;
+      let index = 0;
+      for (let remaining = characters; remaining > 0 && index < formatted.length; index++) {
+        if (formatted[index] !== ',') remaining--;
+      }
+      return movePastSeparator && formatted[index] === ',' ? index + 1 : index;
+    };
+    const start = position(input.selectionStart);
+    const end = position(input.selectionEnd);
+    const direction = input.selectionDirection;
+    input.value = formatted;
+    input.setSelectionRange(start, end, direction);
+  }
+  return true;
+}
+
+function bindNumericInputs(form) {
+  for (const input of form.querySelectorAll('[data-numeric]')) {
+    let grouped = false;
     const format = () => {
-      const { value } = parsePesoAmount(input.value.trim());
-      if (value === undefined) return;
-      const [whole, centavos] = value.split('.');
-      input.value = `${BigInt(whole).toLocaleString('en-PH')}.${centavos}`;
+      formatNumericInput(input);
+      grouped = Boolean(input.value) && !numericInputValue(input).error;
     };
     format();
-    input.addEventListener('focus', () => {
-      const value = input.value.trim();
-      if (value.includes(',') && !parsePesoAmount(value).error) {
-        input.value = value.replaceAll(',', '');
+    input.addEventListener('input', (event) => {
+      if (input.dataset.numeric !== 'progress-percentage' && !event.isComposing) {
+        const simpleEdit = event.inputType?.startsWith('delete') ||
+          (event.inputType === 'insertText' && /^[0-9.-]$/.test(event.data ?? ''));
+        grouped = groupNumericEdit(input, grouped && simpleEdit, event.inputType === 'deleteContentForward');
       }
-    });
-    input.addEventListener('input', () => {
-      const value = input.value.trim();
-      input.setCustomValidity(value && parsePesoAmount(value).error
-        ? 'Enter a peso amount with at most 13 whole digits and two decimal places.' : '');
+      validateNumericInput(input);
     });
     input.addEventListener('blur', format);
     form.addEventListener('submit', format);
@@ -166,7 +230,7 @@ function updateHeader(onProjectList = false) {
 }
 
 function submit(form, work, { localError, conflict } = {}) {
-  bindPesoAmounts(form);
+  bindNumericInputs(form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const buttons = [...form.querySelectorAll('[type="submit"]')];
@@ -227,10 +291,12 @@ function transactionTable(rows, label) {
         <th scope="col">Type</th><th scope="col">Particulars</th>
         <th scope="col">Status</th><th scope="col">Assigned auditor</th><th scope="col">Latest action date</th>
       </tr></thead><tbody>${rows.map((row) => `<tr class="transaction-row">
-        <td><a class="transaction-link" href="#transaction/${row.id}">${escape(lookups.types[row.type])}</a></td>
+        <td>${escape(lookups.types[row.type])}</td>
         <td class="transaction-particulars">${escape(row.notes || '—')}</td>
         <td>${badge(row.status, row.voided)}</td><td>${escape(row.assigned_auditor)}</td>
-        <td>${escape(row.latest_action_on)}</td>
+        <td>${escape(row.latest_action_on)}
+          <a class="transaction-link" href="#transaction/${row.id}" aria-label="Open ${escape(lookups.types[row.type])} transaction"></a>
+        </td>
       </tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -240,13 +306,18 @@ const newActionContent = `New
     <path d="M12 5v14M5 12h14"/>
   </svg>`;
 
-function projectTransactions(projectId, rows) {
+function projectTransactions(projectId, rows, canViewAmendments) {
   const active = rows.filter(({ voided }) => !voided);
   const voided = rows.filter((row) => row.voided);
   return `<section class="panel stack" aria-labelledby="project-transactions">
     <div class="actions">
       <h2 id="project-transactions">Transactions</h2>
       <a class="button primary icon-button" href="#new-transaction/${projectId}" aria-label="New transaction">${newActionContent}</a>
+      ${canViewAmendments ? `<a class="button icon-button" href="#amendments/${projectId}">Amendments
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 13h8m-8 4h8"/>
+        </svg></a>` : ''}
     </div>
     ${active.length ? transactionTable(active, 'Active transactions')
       : `<p class="empty">${voided.length ? 'No active transactions for this project.' : 'No transactions for this project.'}</p>`}
@@ -295,9 +366,10 @@ function bindProjectBrowser(container, projects, chooseProject) {
 
   function projectRows(rows, browsingContractor = false) {
     displayedProjects = rows;
+    const contractorTable = browsingContractor && !chooseProject;
+    const tableClass = contractorTable ? ' contractor-project-table' : '';
     return `<section class="table-panel project-table${tableClass}" aria-label="Project results" tabindex="0"><table>
       <thead><tr>${chooseProject
-    const tableClass = browsingContractor && !chooseProject ? ' contractor-project-table' : '';
         ? '<th scope="col">Project name</th><th scope="col">Project reference</th><th scope="col">Contractor</th>'
         : '<th scope="col">Ref</th><th scope="col">Name</th><th scope="col" class="project-amount">Amount</th>'}</tr></thead>
       <tbody>${rows.map((project, index) => chooseProject
@@ -305,7 +377,9 @@ function bindProjectBrowser(container, projects, chooseProject) {
           aria-label="${escape(projectLabel(project.title, project.reference))}, ${escape(project.contractor?.trim() || missingContractor)}">${escape(project.title)}</button></td>
           <td>${escape(project.reference ?? '—')}</td><td>${escape(project.contractor?.trim() || missingContractor)}</td></tr>`
         : `<tr class="project-row"><td>${escape(project.reference ?? '—')}</td>
-          <td><a class="project-link" href="#project/${project.id}">${escape(project.title)}</a></td>
+          <td>${contractorTable
+            ? `${escape(project.title)}<a class="project-row-link" href="#project/${project.id}" aria-label="Open ${escape(project.title)}"></a>`
+            : `<a class="project-link" href="#project/${project.id}">${escape(project.title)}</a>`}</td>
           <td class="project-amount">${project.contract_amount == null ? '—' : pesoCurrency.format(project.contract_amount)}</td></tr>`).join('')}</tbody>
     </table></section>`;
   }
@@ -672,14 +746,28 @@ function displayProject(record, focusHeading = true) {
     lookups.contractors.sort((a, b) => a.name.localeCompare(b.name));
   }
   const audit = isAuditRole();
+  const contract = record.contract_details;
+  const deadline = contract?.revised_deadline;
   mount(`${backLink('projects', 'Projects')}<section class="panel record-summary">
-    ${record.reference ? `<p class="project-reference">${escape(record.reference)}</p>` : ''}
-    <h1 tabindex="-1">${escape(record.title)}</h1>
-    ${audit ? `${projectLocation(record)}
-      <dl class="project-details">
-        <div><dt>Contractor</dt><dd>${escape(record.contractor ?? 'No contractor recorded')}</dd></div>
-        <div><dt>Contract amount</dt><dd>${record.contract_amount == null ? '—' : pesoCurrency.format(record.contract_amount)}</dd></div>
-      </dl>
+    <div class="grid">
+      <div>
+        <p class="project-reference">${record.reference ? `${escape(record.reference)} ` : ''}${badge(record.project_status)}</p>
+        <h1 tabindex="-1">${escape(record.title)}</h1>
+        ${audit ? `${projectLocation(record)}
+          <div class="project-details">
+            <p><strong>${escape(record.contractor ?? 'No contractor recorded')}</strong></p>
+            <p><strong>${record.contract_amount == null ? '—' : pesoCurrency.format(record.contract_amount)}</strong></p>
+          </div>` : ''}
+      </div>
+      ${audit ? `<dl class="project-schedule">
+        <div><dt>Contract duration</dt><dd>${escape(record.bac_schedule?.contract_duration ?? '—')}</dd></div>
+        <div><dt>NTP receipt</dt><dd>${escape(record.bac_schedule?.ntp_received_date ?? '—')}</dd></div>
+        <div><dt>Extensions</dt><dd>${contract.extensions.length}</dd></div>
+        <div><dt>Suspensions</dt><dd>${contract.suspensions.length}</dd></div>
+        <div><dt>Revised deadline</dt><dd>${escape(deadline ?? '—')}${deadline && today() > deadline ? ` ${badge('Expired')}` : ''}</dd></div>
+      </dl>` : ''}
+    </div>
+    ${audit ? `
       <div class="actions summary-actions">
         <button class="icon-button" id="edit-project" type="button" aria-haspopup="dialog" aria-controls="action-dialog">Edit
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -688,8 +776,256 @@ function displayProject(record, focusHeading = true) {
           </svg></button>
       </div>` : ''}
     </section>
-    ${projectTransactions(record.id, record.transactions)}`, focusHeading);
+    ${projectTransactions(record.id, record.transactions, audit)}`, focusHeading);
   screen.querySelector('#edit-project')?.addEventListener('click', () => openProjectEditor(record));
+}
+
+function orderTable(title, rows, columns = [], [orderHeading, orderLabel] = ['Order #', (order) => order.order_number]) {
+  if (!rows.length) return `<section class="amendment-orders"><h3>${title}</h3><p class="muted">No orders recorded.</p></section>`;
+  const headers = [orderHeading, 'Date', ...columns.map(([label]) => label)];
+  return `<section class="amendment-orders">
+    <h3>${title}</h3>
+    <div class="table-panel" role="region" aria-label="${title}" tabindex="0"><table>
+      <thead><tr>${headers.map((label) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((order) => {
+        const label = orderLabel(order);
+        const editLabel = order.type === 'resume' ? `Edit resumption for ${label}, ${order.order_date}` : `Edit ${label}`;
+        const cells = [order.order_date, ...columns.map(([, value]) => value(order))];
+        return `<tr data-amendment-id="${order.id}">
+          <td><button type="button" class="amendment-order-button" aria-label="${escape(editLabel)}">${escape(label)}</button></td>
+          ${cells.map((value) => `<td>${escape(value ?? '—')}</td>`).join('')}
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>
+  </section>`;
+}
+
+function contractTimeline(details, contractDate) {
+  const dates = new Map();
+  const addEvent = (date, label) => {
+    if (!date) return;
+    if (!dates.has(date)) dates.set(date, []);
+    dates.get(date).push(label);
+  };
+  addEvent(contractDate, 'Contract date');
+  addEvent(details.commencement_date, 'Commencement (NTP receipt)');
+  addEvent(details.original_deadline, 'Original deadline');
+  addEvent(details.revised_deadline, 'Revised deadline');
+  for (const order of [...details.extensions, ...details.suspensions, ...details.variation_orders]) {
+    const label = `${amendmentLabels[order.type]} ${order.order_number}`;
+    addEvent(order.order_date, label);
+    addEvent(order.request_letter_date, `Request letter for ${label}`);
+  }
+  for (const order of details.resumptions) {
+    addEvent(order.order_date, order.suspension_order_number
+      ? `Resumption of ${order.suspension_order_number}` : 'Resumption');
+  }
+  const points = [...dates.keys()].sort().map((date) => `<li>
+    <time datetime="${escape(date)}">${escape(date)}</time>
+    ${dates.get(date).map((label) => `<span>${escape(label)}</span>`).join('')}
+  </li>`).join('');
+  return `<section class="amendment-timeline">
+    <h3 id="contract-timeline-title">Contract timeline</h3>
+    ${points ? `<div class="amendment-timeline-scroll" role="region" aria-labelledby="contract-timeline-title" tabindex="0">
+      <ol role="list">${points}</ol>
+    </div>` : '<p class="muted">No contract dates recorded.</p>'}
+  </section>`;
+}
+
+function contractDetails({ contract_details: details, contract_date: contractDate }) {
+  const formatAmount = (value) => value == null ? '—' : pesoCurrency.format(value);
+  const entry = (label, value) => `<div><dt>${label}</dt><dd>${escape(value ?? '—')}</dd></div>`;
+  const extensionDays = ['Extension days', (order) => order.extension_days];
+  const requestLetterDate = ['Request letter date', (order) => order.request_letter_date];
+  return `<dl class="amendment-deadlines">
+    ${entry('Original deadline', details.original_deadline)}
+    ${entry('Revised deadline', details.revised_deadline)}
+  </dl>
+  <dl class="definition-grid amendment-baseline">
+    ${entry('Original contract amount', formatAmount(details.original_contract_amount))}
+    ${entry('Revised contract amount', formatAmount(details.revised_contract_amount))}
+    ${entry('Commencement date (NTP receipt)', details.commencement_date)}
+  </dl>
+  ${details.original_deadline == null
+    ? '<p class="muted">To calculate deadlines, record the Notice to Proceed receipt date and the contract duration in whole days in BAC.</p>'
+    : ''}
+  ${orderTable('Extensions', details.extensions, [requestLetterDate, extensionDays])}
+  ${orderTable('Suspensions', details.suspensions, [requestLetterDate])}
+  ${orderTable('Resumptions', details.resumptions, [
+    ['Suspended days', (order) => order.suspended_days],
+  ], ['Suspension order #', (order) => order.suspension_order_number ?? 'Unlinked'])}
+  ${orderTable('Variation orders', details.variation_orders, [
+    requestLetterDate,
+    extensionDays,
+    ['Contract amount delta', ({ contract_amount_delta }) => contract_amount_delta == null ? null : pesoDelta.format(contract_amount_delta)],
+  ])}
+  ${contractTimeline(details, contractDate)}
+  <p class="muted">The revised deadline includes extension days from Extension and Variation Orders.</p>`;
+}
+
+function amendmentFields(required = false) {
+  return `<fieldset class="stack amendment-fields">
+      ${select('Amendment type', 'type', [['', 'Select a type'], ...amendmentTypes], '', required ? 'required' : '')}
+      <fieldset class="stack amendment-fields" data-order-fields hidden disabled>
+        <fieldset class="stack amendment-fields" data-numbered-order-fields hidden disabled>
+          ${field('Order number', 'order_number', '', 'required maxlength="200"')}
+          ${field('Request letter date (optional)', 'request_letter_date', '', '', 'date')}
+        </fieldset>
+        <label><span data-order-date>Order date</span><input type="date" name="order_date" required></label>
+        <fieldset class="stack amendment-fields" data-resumption-fields hidden disabled>
+          <label>
+            <span id="suspension-order-label">Suspension order</span>
+            <select name="suspension_id" aria-labelledby="suspension-order-label" required></select>
+          </label>
+          <p class="muted" data-no-suspension hidden>Record an open suspension order before saving this resumption.</p>
+        </fieldset>
+        <fieldset class="amendment-fields" data-extension-fields hidden disabled>
+          ${field('Extension days', 'extension_days', '', 'required inputmode="numeric" data-numeric="extension-days" data-minimum="1"')}
+        </fieldset>
+        <fieldset class="amendment-fields" data-variation-fields hidden disabled>
+          ${field('Revised contract amount (₱)', 'revised_contract_amount', '', `required ${pesoAmountAttributes}`)}
+        </fieldset>
+      </fieldset>
+    </fieldset>`;
+}
+
+function amendmentForm() {
+  return `<form class="stack" aria-labelledby="amendment-editor-title">
+    <h2 id="amendment-editor-title">New amendment</h2>
+    <div class="notice error" role="alert" tabindex="-1" hidden></div>
+    ${amendmentFields(true)}
+    <div class="actions">
+      <button class="primary" type="submit">Save amendment</button>
+      <button type="button" data-cancel-edit hidden>Cancel edit</button>
+    </div>
+  </form>`;
+}
+
+function contractOrders({ extensions, suspensions, resumptions, variation_orders }) {
+  return [...extensions, ...suspensions, ...resumptions, ...variation_orders]
+    .sort((first, second) => first.order_date.localeCompare(second.order_date) || first.id - second.id);
+}
+
+function bindAmendmentFields(form) {
+  const type = form.elements.type;
+  const orderDate = form.querySelector('[data-order-date]');
+  const orderFields = form.querySelector('[data-order-fields]');
+  const numberedOrderFields = form.querySelector('[data-numbered-order-fields]');
+  const extensionFields = form.querySelector('[data-extension-fields]');
+  const variationFields = form.querySelector('[data-variation-fields]');
+  const resumptionFields = form.querySelector('[data-resumption-fields]');
+  const suspensionOrder = form.elements.suspension_id;
+  const noSuspension = form.querySelector('[data-no-suspension]');
+  const loadSuspensionOptions = (orders, editing) => {
+    const linked = new Set(orders
+      .filter(({ type, id }) => type === 'resume' && id !== editing?.id)
+      .map(({ suspension_id }) => suspension_id));
+    const eligible = orders.filter(({ type, id }) => type === 'suspension' && id !== editing?.id && !linked.has(id));
+    suspensionOrder.innerHTML = options([
+      ['', 'Select a suspension order'],
+      ...eligible.map(({ id, order_number, order_date }) => [id, `${order_number} (${order_date})`]),
+    ], editing?.suspension_id ?? '');
+    noSuspension.hidden = eligible.length > 0;
+  };
+  const updateFields = () => {
+    const selected = type.value;
+    orderFields.hidden = orderFields.disabled = !selected;
+    numberedOrderFields.hidden = numberedOrderFields.disabled = selected === 'resume';
+    extensionFields.hidden = extensionFields.disabled = selected !== 'extension' && selected !== 'variation';
+    variationFields.hidden = variationFields.disabled = selected !== 'variation';
+    resumptionFields.hidden = resumptionFields.disabled = selected !== 'resume';
+    const days = form.elements.extension_days;
+    days.dataset.minimum = selected === 'variation' ? '0' : '1';
+    validateNumericInput(days);
+    orderDate.textContent = { suspension: 'Suspension date', resume: 'Resumption date' }[selected] ?? 'Order date';
+  };
+  type.addEventListener('change', updateFields);
+  updateFields();
+  return { updateFields, loadSuspensionOptions };
+}
+
+function bindAmendmentForm(form, projectId, orders, onSaved) {
+  const editor = form.querySelector('.amendment-fields');
+  const type = form.elements.type;
+  const { updateFields, loadSuspensionOptions } = bindAmendmentFields(form);
+  const title = form.querySelector('h2');
+  const save = form.querySelector('[type="submit"]');
+  const cancel = form.querySelector('[data-cancel-edit]');
+  const localError = form.querySelector('.notice');
+  const endpoint = `/projects/${projectId}/amendments`;
+  let editing = null;
+  const showEditor = (order) => {
+    editing = order;
+    form.reset();
+    localError.hidden = true;
+    form.elements.revised_contract_amount.setCustomValidity('');
+    title.textContent = order ? 'Edit amendment' : 'New amendment';
+    save.textContent = order ? 'Save changes' : 'Save amendment';
+    cancel.hidden = !order;
+    if (order) {
+      for (const name of ['type', 'order_number', 'request_letter_date', 'order_date', 'extension_days', 'revised_contract_amount']) {
+        form.elements[name].value = order[name] ?? '';
+      }
+    }
+    loadSuspensionOptions(orders, editing);
+    updateFields();
+    formatNumericInput(form.elements.extension_days);
+    formatNumericInput(form.elements.revised_contract_amount);
+    type.focus();
+  };
+  cancel.addEventListener('click', () => showEditor(null));
+  loadSuspensionOptions(orders);
+  submit(form, async (body) => {
+    const version = navigationVersion;
+    const order = editing;
+    editor.disabled = true;
+    cancel.disabled = true;
+    const updated = await (order
+      ? api(`${endpoint}/${order.id}`, 'PATCH', { ...body, revision: order.revision })
+      : api(endpoint, 'POST', { ...body, actor_id: user.id }))
+      .finally(() => {
+        editor.disabled = cancel.disabled = false;
+      });
+    if (version !== navigationVersion || !form.isConnected) return;
+    orders = contractOrders(updated.contract_details);
+    showEditor(null);
+    onSaved(updated);
+    showNotice(order ? 'Amendment updated.' : 'Amendment saved.');
+  }, { localError, conflict: `#amendments/${projectId}` });
+  return (orderId) => {
+    if (save.disabled) return;
+    const order = orders.find(({ id }) => id === orderId);
+    if (order) showEditor(order);
+  };
+}
+
+function displayAmendments(record) {
+  mount(`${backLink(`project/${record.id}`, record.title)}
+    ${heading('Amendments', '', projectLabel(record.title, record.reference))}
+    <div class="panel amendment-panel">
+      ${amendmentForm()}
+      <section class="stack amendment-details" aria-labelledby="contract-details-title">
+        <h2 id="contract-details-title">Running contract details</h2>
+        <div class="stack" id="contract-details">${contractDetails(record)}</div>
+      </section>
+    </div>`);
+  const details = screen.querySelector('#contract-details');
+  const edit = bindAmendmentForm(screen.querySelector('form'), record.id, contractOrders(record.contract_details),
+    (updated) => { details.innerHTML = contractDetails(updated); });
+  details.addEventListener('click', (event) => {
+    const row = event.target.closest('[data-amendment-id]');
+    if (row) edit(Number(row.dataset.amendmentId));
+  });
+}
+
+function amendmentBadges(orders) {
+  return orders.map(({ type, order_number, order_date, suspension_order_number }) => {
+    let reference = order_number;
+    if (type === 'resume') {
+      reference = suspension_order_number ? `${order_date} (Suspension ${suspension_order_number})` : order_date;
+    }
+    return `<span class="badge">${escape(amendmentLabels[type])} ${escape(reference)}</span>`;
+  }).join('');
 }
 
 function openProjectEditor(record) {
@@ -756,18 +1092,33 @@ function documentFields(item) {
   return item.field_definitions.map(({ key, label, kind }) => {
     const value = item.document_fields[key];
     if (kind === 'boolean') return select(label, key, booleanOptions, value ?? '');
+    if (kind === 'progress-percentage') {
+      return field(label, key, parseProgressPercentage(value).value ?? value ?? '',
+        'inputmode="decimal" class="progress-percentage" data-numeric="progress-percentage"');
+    }
     let attributes = 'maxlength="240"';
     if (kind === 'amount') attributes = pesoAmountAttributes;
+    if (kind === 'number' || kind === 'signed-number') {
+      attributes = `inputmode="decimal" data-numeric="${kind}"`;
+    }
     if (kind === 'date') attributes = 'min="0001-01-01" max="9999-12-31"';
     return field(label, key, value ?? '', attributes, kind === 'date' ? 'date' : 'text');
   }).join('');
 }
 
 function documentBadges(item, values) {
-  const details = item.field_definitions.map(({ key, label }) => [label, values.document_fields[key]]);
-  details.push(['Needing compliance', complianceDescription(values)], ['Remarks', values.remarks]);
-  return details.filter(([, value]) => value != null && String(value).trim() !== '').map(([label, value]) =>
-    `<span class="badge"><strong>${escape(label)}</strong> ${escape(documentFieldValue(value))}</span>`).join('');
+  const details = item.field_definitions.map(({ key, label, kind }) => {
+    const value = values.document_fields[key];
+    if (kind === 'progress-percentage') return [label, parseProgressPercentage(value).value ?? value];
+    if (kind === 'amount' || kind === 'number' || kind === 'signed-number') {
+      const number = parseGroupedNumber(value, { signed: kind === 'signed-number' });
+      return [label, number === undefined ? value : formatGroupedNumber(number)];
+    }
+    return [label, value];
+  });
+  details.push(['Needing compliance', complianceDescription(values), ' compliance-badge'], ['Remarks', values.remarks]);
+  return details.filter(([, value]) => value != null && String(value).trim() !== '').map(([label, value, style = '']) =>
+    `<span class="badge${style}"><strong>${escape(label)}</strong> ${escape(documentFieldValue(value))}</span>`).join('');
 }
 
 function checklistRow(item, editable) {
@@ -784,8 +1135,11 @@ function checklistRow(item, editable) {
       aria-describedby="${name}"${complied ? ' checked' : ''}${editable ? '' : ' disabled'}></td>
     <td><div class="checklist-item-details">
       <button type="button" class="${editable ? 'checklist-details' : 'link'}" data-document="${item.id}" aria-haspopup="dialog"
-        aria-label="${editable ? 'Add details' : 'View compliance history'}" aria-describedby="${name}">${editable ? '+' : 'History'}</button>
+        aria-controls="document-dialog"
+        aria-label="${editable ? 'Add details' : 'View compliance history'}"
+        aria-describedby="${name}">${editable ? '+' : 'History'}</button>
       <div class="document-badges">${documentBadges(item, item)}</div>
+      ${item.amendments ? `<div class="document-badges" data-amendment-badges aria-live="polite">${amendmentBadges(item.amendments)}</div>` : ''}
     </div></td>
   </tr>`;
 }
@@ -863,22 +1217,25 @@ function bindChecklistTabs(contents) {
   });
 }
 
-function checklistPanel(items, editable, type, open, activeGroup) {
-  const requirements = checklistRequirements(items, editable, type, activeGroup);
+function checklistPanel(items, editable, { type, amendments }, activeGroup) {
+  const rows = type === 'progress' ? items.map((item) =>
+    !item.custom && item.label.trim().toLowerCase() === 'amendments' ? { ...item, amendments } : item) : items;
+  const requirements = checklistRequirements(rows, editable, type, activeGroup);
   const contents = editable
     ? `<form id="checklist-form">
       ${requirements}
-      <div class="grid form-actions">
+      <div class="checklist-add-requirement form-actions">
         ${field('Add a transaction-specific requirement', 'new_label', '', 'maxlength="240"')}
-        ${field('Action date', 'actual_on', today(), 'required', 'date')}
+        <button id="add-checklist-requirement" class="primary" type="submit">ADD</button>
       </div>
       <p class="muted form-actions" data-draft-status role="status" hidden></p>
       <div class="notice warning form-actions" data-draft-review hidden></div>
       <div class="notice error form-actions" role="alert" tabindex="-1" hidden></div>
     </form>` : requirements;
-  return `<details id="requirements-checklist" class="panel"${open ? ' open' : ''}>
-    <summary>Requirements checklist</summary><div class="checklist-content">${contents}</div>
-    <dialog id="document-dialog" aria-labelledby="document-dialog-title"></dialog></details>`;
+  return `<section id="requirements-checklist" class="panel" aria-labelledby="requirements-checklist-heading">
+    <h2 id="requirements-checklist-heading">Requirements Checklist</h2>
+    <div class="checklist-content">${contents}</div>
+    <dialog id="document-dialog" aria-labelledby="document-dialog-title"></dialog></section>`;
 }
 
 function fitChecklistNames(contents) {
@@ -960,7 +1317,58 @@ function renderComplianceHistory(modal, history, documentId) {
     </dl></li>`, 'Compliance history', 'No saved compliance changes.');
 }
 
-function openDocumentDetails(modal, item, { draft, history, trigger, confirm }) {
+function bindChecklistAmendmentFields(form, projectId) {
+  const { loadSuspensionOptions } = bindAmendmentFields(form);
+  const type = form.elements.type;
+  const suspensionOrder = form.elements.suspension_id;
+  let loaded = false;
+  let loading = false;
+  type.addEventListener('change', async () => {
+    if (type.value !== 'resume' || loaded || loading) return;
+    loading = true;
+    suspensionOrder.innerHTML = options([['', 'Loading suspension orders…']], '');
+    try {
+      const project = await api(`/projects/${projectId}`);
+      loadSuspensionOptions(contractOrders(project.contract_details));
+      loaded = true;
+    } catch (error) {
+      suspensionOrder.innerHTML = options([['', error.message]], '');
+    } finally {
+      loading = false;
+    }
+  });
+}
+
+async function saveChecklistAmendment(modal, form, values, amendment) {
+  const version = navigationVersion;
+  const names = Array.from(form.querySelector('.amendment-fields').elements, ({ name }) => name);
+  const body = Object.fromEntries(names.filter((name) => values.has(name)).map((name) => [name, values.get(name)]));
+  const errorNotice = form.querySelector('[data-amendment-error]');
+  const preventCancel = (event) => event.preventDefault();
+  const stillOpen = () => version === navigationVersion && modal.open && form.isConnected;
+  form.inert = true;
+  errorNotice.hidden = true;
+  modal.addEventListener('cancel', preventCancel);
+  try {
+    const orders = await api(`/transactions/${amendment.transactionId}/amendments`, 'POST', { ...body, actor_id: user.id });
+    if (!stillOpen()) return false;
+    amendment.onSaved(orders);
+    showNotice('Amendment saved.');
+    return true;
+  } catch (error) {
+    if (stillOpen()) {
+      errorNotice.textContent = error.message;
+      errorNotice.hidden = false;
+    }
+    return false;
+  } finally {
+    modal.removeEventListener('cancel', preventCancel);
+    form.inert = false;
+    if (!errorNotice.hidden) errorNotice.focus();
+  }
+}
+
+function openDocumentDetails(modal, item, { draft, history, trigger, confirm, amendment }) {
   const heading = `<h2 id="document-dialog-title">${escape(checklistDocumentName(item))}</h2>`;
   const historyMarkup = `<details class="compliance-history"${confirm ? '' : ' open'}>
     <summary>Compliance history</summary>
@@ -986,6 +1394,9 @@ function openDocumentDetails(modal, item, { draft, history, trigger, confirm }) 
         </div>
       </details>`}
       ${item.field_definitions.length ? `<div class="grid">${documentFields({ ...item, ...draft })}</div>` : ''}
+      ${amendment ? `
+        <div class="notice error" role="alert" data-amendment-error tabindex="-1" hidden></div>
+        ${amendmentFields()}` : ''}
       ${remarks('Remarks (optional)', 'remarks', draft.remarks)}
       ${historyMarkup}
       <div class="actions"><button type="submit" class="primary">OK</button>
@@ -993,7 +1404,8 @@ function openDocumentDetails(modal, item, { draft, history, trigger, confirm }) 
     </form>`;
   renderComplianceHistory(modal, history, item.id);
   const form = modal.querySelector('form');
-  bindPesoAmounts(form);
+  if (amendment) bindChecklistAmendmentFields(form, amendment.projectId);
+  bindNumericInputs(form);
   const initial = JSON.stringify([...new FormData(form)]);
   form.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.isComposing && !event.shiftKey &&
@@ -1002,9 +1414,11 @@ function openDocumentDetails(modal, item, { draft, history, trigger, confirm }) 
       form.requestSubmit();
     }
   });
-  form.addEventListener('submit', (event) => {
+  form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (form.inert) return;
     const values = new FormData(form);
+    if (amendment && values.get('type') && !await saveChecklistAmendment(modal, form, values, amendment)) return;
     if (JSON.stringify([...values]) !== initial) confirm({
       remarks: values.get('remarks').trim() || null,
       compliance_reasons: item.state === 'Checked' ? draft.compliance_reasons : values.getAll('compliance_reasons'),
@@ -1014,6 +1428,10 @@ function openDocumentDetails(modal, item, { draft, history, trigger, confirm }) 
         if (value === '') return [key, null];
         if (kind === 'boolean') return [key, value === 'true'];
         if (kind === 'amount') return [key, parsePesoAmount(value).value ?? value];
+        if (kind === 'progress-percentage') return [key, parseProgressPercentage(value).value ?? value];
+        if (kind === 'number' || kind === 'signed-number') {
+          return [key, parseGroupedNumber(value, { signed: kind === 'signed-number' }) ?? value];
+        }
         return [key, value];
       })),
     });
@@ -1119,13 +1537,12 @@ function transactionActions(record) {
 }
 
 function refreshTransaction(record, checklistDraft) {
-  const checklistOpen = screen.querySelector('#requirements-checklist')?.open;
   const activeGroup = screen.querySelector('.checklist-tabs [aria-selected="true"]')?.dataset.group;
-  displayTransaction(record, { checklistOpen, checklistDraft, activeGroup });
+  displayTransaction(record, { checklistDraft, activeGroup });
 }
 
 function displayTransaction(record, {
-  checklistOpen = true, checklistDraft, savedChecklist = false, activeGroup = 'preparation',
+  checklistDraft, savedChecklist = false, activeGroup = 'preparation',
 } = {}) {
   const audit = isAuditRole();
   const editable = audit && !record.voided && !savedChecklist;
@@ -1158,14 +1575,16 @@ function displayTransaction(record, {
     </dl>` : ''}
     ${audit && record.voided && record.notes ? `<p class="form-actions">${escape(record.notes)}</p>` : ''}
     ${editable || actions ? `<div class="actions summary-actions">
-      ${editable ? `<button id="save-checklist" class="primary icon-button" type="submit" form="checklist-form">
+      ${editable ? `<div${actions ? ' class="transaction-save-divider"' : ''}>
+      <button id="save-checklist" class="primary icon-button" type="submit" form="checklist-form"
+        aria-keyshortcuts="Control+S Meta+S">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M7 3v6h10V3 M7 21v-8h10v8"/>
-        </svg>Save</button>` : ''}${actions}
+        </svg>Save</button></div>` : ''}${actions}
     </div>` : ''}
   </section>`;
-  const checklist = audit ? checklistPanel(checklistItems, editable, record.type, checklistOpen, activeGroup) : '';
+  const checklist = audit ? checklistPanel(checklistItems, editable, record, activeGroup) : '';
   mount(`${backLink(`project/${record.project_id}`, record.project)}
     ${savedChecklist ? '<p class="muted">Latest saved checklist</p>' : ''}${summary}
     ${checklist}
@@ -1202,7 +1621,12 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
   const link = `#transaction/${record.id}`;
   const latestLink = `${link}/latest`;
   const checklistForm = screen.querySelector('#checklist-form');
-  const checklistDisclosure = checklistForm.closest('details');
+  const requirementInput = checklistForm.elements.new_label;
+  checklistForm.querySelector('#add-checklist-requirement').addEventListener('click', (event) => {
+    if (requirementInput.value.trim()) return;
+    event.preventDefault();
+    requirementInput.focus();
+  });
   const checklistError = checklistForm.querySelector('[role="alert"]');
   const documentDialog = screen.querySelector('#document-dialog');
   const saveButton = screen.querySelector('#save-checklist');
@@ -1261,7 +1685,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
     const newLabel = checklistForm.elements.new_label.value.trim();
     const hasEdits = items.length > 0 || Boolean(newLabel);
     draft = hasEdits || reviewPending
-      ? { revision: draftRevision, items, newLabel, reviewPending, actualOn: checklistForm.elements.actual_on.value }
+      ? { revision: draftRevision, items, newLabel, reviewPending }
       : null;
     if (!draft) draftRevision = record.revision;
     try {
@@ -1278,10 +1702,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
     if (reviewPending && !reviewRequired) showDraftReview();
   }
 
-  if (draft) {
-    checklistForm.elements.new_label.value = draft.newLabel ?? '';
-    checklistForm.elements.actual_on.value = draft.actualOn ?? today();
-  }
+  if (draft) checklistForm.elements.new_label.value = draft.newLabel ?? '';
   cacheChecklist();
   checklistForm.addEventListener('input', (event) => {
     const row = event.target.closest('.checklist-row');
@@ -1311,8 +1732,13 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
       row.querySelector('.document-badges').innerHTML = documentBadges(item, details);
       cacheChecklist();
     };
+    const amendmentBadgesContainer = row.querySelector('[data-amendment-badges]');
     openDocumentDetails(documentDialog, { ...item, state: row.dataset.state }, {
       draft: documentDrafts.get(item.id), history: record.history, trigger, confirm,
+      amendment: amendmentBadgesContainer ? {
+        projectId: record.project_id, transactionId: record.id,
+        onSaved: (orders) => { amendmentBadgesContainer.innerHTML = amendmentBadges(orders); },
+      } : undefined,
     });
   });
 
@@ -1365,7 +1791,6 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
     if (automatic) {
       showNotice(`Autosave failed. ${error.message}`, true);
     } else {
-      checklistDisclosure.open = true;
       checklistError.focus();
     }
   }
@@ -1373,20 +1798,16 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
   async function saveChecklist(automatic) {
     if (saving || !currentPage()) return;
     if (reviewRequired) {
-      if (!automatic) {
-        checklistDisclosure.open = true;
-        checklistError.focus();
-      }
+      if (!automatic) checklistError.focus();
       return;
     }
     checklistError.hidden = true;
     const items = checklistSaveItems(record.checklist, draft?.items);
-    const actualOn = checklistForm.elements.actual_on.value;
     const newLabel = checklistForm.elements.new_label.value;
     let updated;
     try {
       updated = await saveTransactionForm(`/transactions/${record.id}/checklist`, {
-        actor_id: accountId, items, new_label: automatic ? undefined : newLabel, actual_on: actualOn,
+        actor_id: accountId, items, new_label: automatic ? undefined : newLabel,
       }, automatic ? AbortSignal.timeout(15_000) : undefined);
     } catch (error) {
       if (currentPage()) showChecklistError(error, automatic);
@@ -1415,8 +1836,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
   }
 
   function autosaveChecklist() {
-    if (!currentPage() || !checklistDisclosure.open || !draft?.items.length || autosavePaused ||
-        reviewPending || !checklistForm.elements.actual_on.validity.valid) return;
+    if (!currentPage() || !draft?.items.length || autosavePaused || reviewPending) return;
     if (documentDialog.open) {
       autosaveDue = true;
     } else {
@@ -1429,7 +1849,6 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
     if (autosaveDue) autosaveChecklist();
   });
   checklistAutosaveTimer = setInterval(autosaveChecklist, checklistAutosaveInterval);
-  checklistForm.addEventListener('invalid', () => { checklistDisclosure.open = true; }, true);
   submit(checklistForm, () => saveChecklist(false));
   actionButtons.forEach((button) => button.addEventListener('click', () => {
     if (draft) {
@@ -1540,7 +1959,10 @@ async function displayRoute() {
     lookups = referenceData;
     if (page === 'new-project') displayNewProject();
     else if (page === 'new-transaction') displayNewTransaction(id);
-    else if (page === 'project' || page === 'transaction') {
+    else if (page === 'amendments' && isAuditRole()) {
+      const record = await api(`/projects/${encodeURIComponent(id ?? '')}`);
+      if (version === navigationVersion) displayAmendments(record);
+    } else if (page === 'project' || page === 'transaction') {
       const expectedAccount = page === 'transaction' ? `?account_id=${user.id}` : '';
       const record = await api(`/${page}s/${encodeURIComponent(id ?? '')}${expectedAccount}`);
       if (version === navigationVersion) {
@@ -1563,6 +1985,18 @@ async function displayRoute() {
     showNotice(error.message, true);
   }
 }
+
+document.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey
+    || (!event.ctrlKey && !event.metaKey) || event.key.toLowerCase() !== 's') return;
+
+  const saveButton = screen.querySelector('#save-checklist');
+  if (!saveButton) return;
+  event.preventDefault();
+  if (!event.repeat && !saveButton.disabled && !document.querySelector('dialog[open]')) {
+    saveButton.click();
+  }
+});
 
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-copy]');
