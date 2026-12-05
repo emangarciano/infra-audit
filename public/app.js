@@ -668,17 +668,39 @@ function projectLocation({ barangay, municipality } = {}) {
   return location ? `<p class="muted project-location">${escape(location)}</p>` : '';
 }
 
-function newTransactionProjectSummary(project) {
-  return `<h1 tabindex="-1">${escape(project?.title ?? 'New Transaction')}</h1>
-    ${project?.reference ? `<p class="project-reference">${escape(project.reference)}</p>` : ''}
-    ${projectLocation(project)}
-    ${project ? `<div class="transaction-badges">${badge('New Transaction')}</div>` : ''}`;
+function projectSummary(record) {
+  const audit = isAuditRole();
+  const contract = record.contract_details;
+  const deadline = contract?.revised_deadline;
+  return `<div class="grid">
+      <div>
+        <p class="project-reference">${record.reference ? `${escape(record.reference)} ` : ''}${badge(record.project_status)}</p>
+        <h1 tabindex="-1">${escape(record.title)}</h1>
+        ${projectLocation(record)}
+        ${audit ? `<div class="project-details">
+            <p><strong>${escape(record.contractor ?? 'No contractor recorded')}</strong></p>
+            <p><strong>${record.contract_amount == null ? '—' : pesoCurrency.format(record.contract_amount)}</strong></p>
+          </div>` : ''}
+      </div>
+      ${audit ? `<dl class="project-schedule">
+        <div><dt>Contract duration</dt><dd>${escape(record.bac_schedule?.contract_duration ?? '—')}</dd></div>
+        <div><dt>NTP receipt</dt><dd>${escape(record.bac_schedule?.ntp_received_date ?? '—')}</dd></div>
+        <div><dt>Extensions</dt><dd>${contract.extensions.length}</dd></div>
+        <div><dt>Suspensions</dt><dd>${contract.suspensions.length}</dd></div>
+        <div><dt>Revised deadline</dt><dd>${escape(deadline ?? '—')}${deadline && today() > deadline ? ` ${badge('Expired')}` : ''}</dd></div>
+      </dl>` : ''}
+    </div>`;
 }
 
-function displayNewTransaction(projectId) {
+function newTransactionProjectSummary(project) {
+  return project
+    ? `${projectSummary(project)}<div class="transaction-badges">${badge('New Transaction')}</div>`
+    : '<h1 tabindex="-1">New Transaction</h1>';
+}
+
+function displayNewTransaction(selectedProject) {
   const assigned = lookups.auditors.filter(({ assignable }) => assignable).map(({ id, display_name }) => [id, display_name]);
   const projects = lookups.projects;
-  const selectedProject = projects.find(({ id }) => String(id) === projectId);
   const canRegister = projects.length && (user.role !== 'intake' || assigned.length);
   const precondition = projects.length
     ? '<p>An active auditor account is required for assignment.</p>'
@@ -713,12 +735,22 @@ function displayNewTransaction(projectId) {
   picker.addEventListener('click', () => {
     pickerDialog.innerHTML = `<div class="stack"><h2 id="project-picker-title">Choose project</h2>
       ${projectBrowser(true)}<div class="actions"><button type="button" data-cancel-pick>Cancel</button></div></div>`;
-    bindProjectBrowser(pickerDialog.querySelector('[data-project-browser]'), projects, (project) => {
-      form.elements.project_id.value = project.id;
-      selection.innerHTML = newTransactionProjectSummary(project);
-      selectionError.hidden = true;
-      picker.setAttribute('aria-describedby', 'selected-project');
-      pickerDialog.close();
+    const browser = pickerDialog.querySelector('[data-project-browser]');
+    bindProjectBrowser(browser, projects, async ({ id, barangay, municipality }) => {
+      browser.inert = true;
+      try {
+        const details = await api(`/projects/${id}`);
+        if (!browser.isConnected || !pickerDialog.open) return;
+        form.elements.project_id.value = details.id;
+        selection.innerHTML = newTransactionProjectSummary({ barangay, municipality, ...details });
+        selectionError.hidden = true;
+        picker.setAttribute('aria-describedby', 'selected-project');
+        pickerDialog.close();
+      } catch (error) {
+        if (browser.isConnected && pickerDialog.open) showNotice(error.message, true);
+      } finally {
+        browser.inert = false;
+      }
     });
     pickerDialog.querySelector('[data-cancel-pick]').addEventListener('click', () => pickerDialog.close());
     pickerDialog.showModal();
@@ -747,27 +779,8 @@ function displayProject(record, focusHeading = true) {
     lookups.contractors.sort((a, b) => a.name.localeCompare(b.name));
   }
   const audit = isAuditRole();
-  const contract = record.contract_details;
-  const deadline = contract?.revised_deadline;
   mount(`${backLink('projects', 'Projects')}<section class="panel record-summary">
-    <div class="grid">
-      <div>
-        <p class="project-reference">${record.reference ? `${escape(record.reference)} ` : ''}${badge(record.project_status)}</p>
-        <h1 tabindex="-1">${escape(record.title)}</h1>
-        ${audit ? `${projectLocation(record)}
-          <div class="project-details">
-            <p><strong>${escape(record.contractor ?? 'No contractor recorded')}</strong></p>
-            <p><strong>${record.contract_amount == null ? '—' : pesoCurrency.format(record.contract_amount)}</strong></p>
-          </div>` : ''}
-      </div>
-      ${audit ? `<dl class="project-schedule">
-        <div><dt>Contract duration</dt><dd>${escape(record.bac_schedule?.contract_duration ?? '—')}</dd></div>
-        <div><dt>NTP receipt</dt><dd>${escape(record.bac_schedule?.ntp_received_date ?? '—')}</dd></div>
-        <div><dt>Extensions</dt><dd>${contract.extensions.length}</dd></div>
-        <div><dt>Suspensions</dt><dd>${contract.suspensions.length}</dd></div>
-        <div><dt>Revised deadline</dt><dd>${escape(deadline ?? '—')}${deadline && today() > deadline ? ` ${badge('Expired')}` : ''}</dd></div>
-      </dl>` : ''}
-    </div>
+    ${projectSummary(record)}
     ${audit ? `
       <div class="actions summary-actions">
         <button class="icon-button" id="edit-project" type="button" aria-haspopup="dialog" aria-controls="action-dialog">Edit
@@ -1564,8 +1577,7 @@ function displayTransaction(record, {
   const transactionType = record.type === 'bac' ? 'BAC Documentation' : lookups.types[record.type];
   const actions = savedChecklist ? '' : transactionActions(record);
   const summary = `<section class="panel record-summary">
-    <h1 tabindex="-1">${escape(record.project)}</h1>
-    ${record.project_reference ? `<p class="project-reference">${escape(record.project_reference)}</p>` : ''}
+    <div id="transaction-project-summary">${projectSummary(record.project_summary)}</div>
     <div class="transaction-badges">
       <span class="badge">${escape(transactionType)}</span>
       ${badge(record.status, record.voided)}
@@ -1633,6 +1645,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
   const saveButton = screen.querySelector('#save-checklist');
   const actionButtons = screen.querySelectorAll('[data-action]');
   const complianceCount = screen.querySelector('#compliance-count');
+  const projectHeader = screen.querySelector('#transaction-project-summary');
   const draftStatus = checklistForm.querySelector('[data-draft-status]');
   const draftReview = checklistForm.querySelector('[data-draft-review]');
   const documentDrafts = new Map(checklistItems.map((item) => [item.id, item]));
@@ -1738,7 +1751,14 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
       draft: documentDrafts.get(item.id), history: record.history, trigger, confirm,
       amendment: amendmentBadgesContainer ? {
         projectId: record.project_id, transactionId: record.id,
-        onSaved: (orders) => { amendmentBadgesContainer.innerHTML = amendmentBadges(orders); },
+        onSaved: (orders) => {
+          amendmentBadgesContainer.innerHTML = amendmentBadges(orders);
+          api(`/projects/${record.project_id}`).then((project) => {
+            if (currentPage()) projectHeader.innerHTML = projectSummary(project);
+          }).catch(() => {
+            if (currentPage()) showNotice('Amendment saved. Reopen the transaction to refresh the project summary.', true);
+          });
+        },
       } : undefined,
     });
   });
@@ -1824,6 +1844,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
     if (!currentPage()) return;
     if (automatic) {
       record = updated;
+      projectHeader.innerHTML = projectSummary(record.project_summary);
       draftRevision = updated.revision;
       draft = remainingDraft;
       for (const item of record.checklist) documentDrafts.set(item.id, item);
@@ -1959,8 +1980,11 @@ async function displayRoute() {
     if (version !== navigationVersion) return;
     lookups = referenceData;
     if (page === 'new-project') displayNewProject();
-    else if (page === 'new-transaction') displayNewTransaction(id);
-    else if (page === 'amendments' && isAuditRole()) {
+    else if (page === 'new-transaction') {
+      const selected = lookups.projects.find((project) => String(project.id) === id);
+      const details = selected ? await api(`/projects/${selected.id}`) : null;
+      if (version === navigationVersion) displayNewTransaction(details ? { barangay: selected.barangay, municipality: selected.municipality, ...details } : null);
+    } else if (page === 'amendments' && isAuditRole()) {
       const record = await api(`/projects/${encodeURIComponent(id ?? '')}`);
       if (version === navigationVersion) displayAmendments(record);
     } else if (page === 'project' || page === 'transaction') {

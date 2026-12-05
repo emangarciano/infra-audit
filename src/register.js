@@ -183,18 +183,17 @@ function projectDeadline(receivedDate, duration) {
   return days < 0 ? null : addCalendarDays(receivedDate, days);
 }
 
-export async function readProject(client, user, projectId) {
+export async function readProject(client, user, projectId, { summaryOnly = false } = {}) {
   const intake = user.role === 'intake';
   const query = intake
     ? `SELECT ${projectSummaryColumns} FROM projects WHERE id = $1`
-    : `SELECT ${projectColumns} FROM ${projectTables} WHERE p.id = $1 FOR SHARE OF p`;
+    : `SELECT ${projectColumns} FROM ${projectTables} WHERE p.id = $1${summaryOnly ? '' : ' FOR SHARE OF p'}`;
   const { rows: [project] } = await client.query(query, [projectId]);
   if (!project) throw new RequestError(404, 'Project not found.');
   const { rows } = await client.query(`
     SELECT ${txColumns} FROM ${txTables}
     WHERE t.project_id = $2 ORDER BY movement.id DESC
   `, [movementKinds, projectId]);
-  const transactions = rows.map((row) => intake ? summary(row) : { ...summary(row), notes: row.notes });
   const finalBillingIds = rows.filter((row) => row.type === 'final' && !row.voided).map(({ id }) => id);
   const completion = finalBillingIds.length ? await client.query(`
     SELECT 1 FROM checklist_items
@@ -203,7 +202,9 @@ export async function readProject(client, user, projectId) {
     LIMIT 1
   `, [finalBillingIds]) : null;
   const project_status = completion?.rowCount ? 'Complete' : 'On-going';
-  if (intake) return { ...project, project_status, transactions };
+  const overview = { ...project, project_status };
+  if (!summaryOnly) overview.transactions = rows.map((row) => intake ? summary(row) : { ...summary(row), notes: row.notes });
+  if (intake) return overview;
   const bac = rows.reduce((latest, row) =>
     row.type === 'bac' && !row.voided && (!latest || row.id > latest.id) ? row : latest, null);
   const documents = bac ? (await checklist(client, bac.id)).filter((item) => !item.custom && item.state !== 'N/A') : [];
@@ -217,11 +218,12 @@ export async function readProject(client, user, projectId) {
     deadline: projectDeadline(receivedDate, duration),
   };
   const contract_details = await readContractDetails(client, project, bac_schedule);
+  if (summaryOnly) return { ...overview, bac_schedule, contract_details };
   const history = await client.query(`
     SELECT ${eventColumns} FROM audit_events
     WHERE project_id = $1 AND transaction_id IS NULL ORDER BY id
   `, [projectId]);
-  return { ...project, project_status, transactions, bac_schedule, contract_details, history: history.rows };
+  return { ...overview, bac_schedule, contract_details, history: history.rows };
 }
 
 export async function correctProject(client, user, projectId, body) {
@@ -348,17 +350,18 @@ export async function readTransaction(client, user, transactionId) {
       AND ($2 OR kind = ANY($3::text[])) ORDER BY id
   `, [transactionId, audit, movementKinds]);
   const history = result.rows.map((row) => visibleEvent(row, audit));
+  const project_summary = await readProject(client, user, record.project_id, { summaryOnly: true });
   if (!audit) {
     const { rows: [counts] } = await client.query(`
       SELECT count(*)::int AS items_needing_compliance FROM checklist_items
       WHERE transaction_id = $1 AND state = 'Unchecked'
     `, [transactionId]);
-    return { ...summary(record), revision: record.revision, history, ...counts };
+    return { ...summary(record), revision: record.revision, history, project_summary, ...counts };
   }
   const items = await checklist(client, transactionId);
   const orderedItems = record.type === 'bac' ? groupBacChecklist(items) : items;
   const amendments = record.type === 'progress' ? await readTransactionAmendments(client, transactionId) : undefined;
-  return { ...record, history, amendments, checklist: orderedItems.map((item) => ({
+  return { ...record, history, project_summary, amendments, checklist: orderedItems.map((item) => ({
     ...item, field_definitions: checklistFields(record.type, item),
   })) };
 }

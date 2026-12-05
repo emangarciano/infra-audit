@@ -459,6 +459,13 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.deepEqual(project.bac_schedule, {
       contract_duration: '90', ntp_received_date: '2026-11-05', deadline: '2027-02-03',
     });
+    const { transactions: _transactions, history: _history, ...projectSummary } = project;
+    assert.deepEqual(reloaded.project_summary, projectSummary);
+    assert.deepEqual(saved.project_summary, projectSummary);
+    const intakeTransaction = await success(path, { cookie: intake });
+    assert.deepEqual(intakeTransaction.project_summary, {
+      id: project.id, title: project.title, reference: project.reference, project_status: project.project_status,
+    });
     for (const item of reloaded.checklist.filter((item) => item.field_definitions.length)) {
       assert.deepEqual(item.document_fields, values[item.label]);
     }
