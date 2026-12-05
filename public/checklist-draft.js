@@ -1,4 +1,4 @@
-import { certificateAmounts } from './certificate-of-payment.js';
+import { applyCertificateAmounts, certificateOverrideKey } from './certificate-of-payment.js';
 
 export function checklistDraftStore(accountId, transactionId) {
   const key = `pacco:checklist-draft:${accountId}:${transactionId}`;
@@ -35,10 +35,14 @@ export function applyChecklistEdits(items, edits = []) {
     const edit = byId.get(item.id);
     if (!edit) return item;
     const documentFields = { ...item.document_fields, ...edit.document_fields };
-    if (edit.document_fields && item.field_definitions.some(({ computed }) => computed)) {
-      Object.assign(documentFields, certificateAmounts(documentFields, item.document_fields));
+    if (!edit.document_fields || !item.field_definitions.some(({ computed }) => computed)) {
+      return { ...item, ...edit, document_fields: documentFields };
     }
-    return { ...item, ...edit, document_fields: documentFields };
+    // Older drafts stored manually entered adjusted gross without an override flag.
+    if (edit.document_fields.adjusted_gross && !Object.hasOwn(edit.document_fields, 'adjusted_gross_overridden')) {
+      documentFields.adjusted_gross_overridden = true;
+    }
+    return { ...item, ...edit, document_fields: applyCertificateAmounts(documentFields) };
   });
 }
 
@@ -53,9 +57,15 @@ export function checklistItemEdit(item, state, details) {
     edit.compliance_details = details.compliance_details;
   }
   const fields = item.field_definitions.flatMap(({ key, computed }) => {
-    if (computed) return [];
     const value = details.document_fields[key] ?? null;
     const saved = item.document_fields[key] ?? null;
+    if (computed) {
+      const override = certificateOverrideKey(key);
+      const overridden = details.document_fields[override] === true;
+      const wasOverridden = item.document_fields[override] === true;
+      if (overridden && (!wasOverridden || value !== saved)) return [[override, true], [key, value]];
+      return !overridden && wasOverridden ? [[override, false]] : [];
+    }
     return value === saved ? [] : [[key, value]];
   });
   if (fields.length) edit.document_fields = Object.fromEntries(fields);

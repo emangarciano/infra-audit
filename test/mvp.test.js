@@ -7,7 +7,7 @@ import { hashPin } from '../src/auth.js';
 import { connectDatabase, migrate } from '../src/database.js';
 import { amount, amountForCopy, date } from '../src/domain.js';
 import { loadReferences } from '../src/references.js';
-import { certificateAmounts } from '../public/certificate-of-payment.js';
+import { certificateAmounts, readCertificateFields } from '../public/certificate-of-payment.js';
 
 test('Dates and manually entered amounts preserve exact input', () => {
   assert.equal(date('2024-02-29', 'Date'), '2024-02-29');
@@ -23,16 +23,25 @@ test('Dates and manually entered amounts preserve exact input', () => {
 });
 
 test('Certificate deductions round the finished amounts half up', () => {
-  for (const [adjusted_gross, retention] of [['5.56', '0.56'], ['5.45', '0.55'], ['5.44', '0.54']]) {
-    assert.equal(certificateAmounts({ adjusted_gross }, {}).retention, retention);
+  for (const [gross, retention] of [['5.56', '0.56'], ['5.45', '0.55'], ['5.44', '0.54']]) {
+    assert.equal(certificateAmounts({ gross }).retention, retention);
   }
-  assert.deepEqual(certificateAmounts({ adjusted_gross: '0.11', gross: '0.00' }, {}), {
-    retention: '0.01', vat: '0.00', ewt: '0.00', net_amount: '-0.01',
+  assert.deepEqual(certificateAmounts({ gross: '0.22', liquidated_damage: '0.11' }), {
+    adjusted_gross: '0.11', retention: '0.01', vat: '0.00', ewt: '0.00', net_amount: '0.10',
   });
-  assert.deepEqual(certificateAmounts({ adjusted_gross: '0.56' }, {}), {
-    retention: '0.06', vat: '0.03', ewt: '0.01', net_amount: null,
+  assert.deepEqual(certificateAmounts({ adjusted_gross: '0.56', adjusted_gross_overridden: true }), {
+    adjusted_gross: '0.56', retention: '0.06', vat: '0.03', ewt: '0.01', net_amount: null,
   });
-  assert.equal(certificateAmounts({ adjusted_gross: '0.28' }, {}).ewt, '0.01');
+  assert.equal(certificateAmounts({ gross: '0.28' }).ewt, '0.01');
+  assert.equal(certificateAmounts({ gross: '0.10', liquidated_damage: '0.15' }).retention, '-0.01');
+});
+
+test('A previously entered adjusted gross becomes an override if it differs from the formula', () => {
+  const fields = { gross: '100.00', liquidated_damage: '10.00', adjusted_gross: '80.00' };
+  assert.deepEqual(readCertificateFields(fields), {
+    ...fields, adjusted_gross_overridden: true, retention: '8.00', vat: '3.57', ewt: '1.43', net_amount: '77.00',
+  });
+  assert.equal(readCertificateFields({ ...fields, adjusted_gross: '90.00' }).adjusted_gross_overridden, undefined);
 });
 
 const url = process.env.PACCO_TEST_DATABASE_URL;
@@ -757,8 +766,8 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       AIR: { date: '2026-11-14', progress: '51.50' },
       'Time Elapsed & Work Accomplished': { time_elapsed: '1057.25', slippage: '-1005.75' },
       'Certificate of Payment': {
-        gross: '500000.00', adjusted_gross: '480000.00', liquidated_damage: '50.00', recoupment: '5000.00',
-        retention: '48000.00', vat: '21428.57', ewt: '8571.43', accounts_payable: '2500.00', net_amount: '414450.00',
+        gross: '500000.00', liquidated_damage: '50.00', adjusted_gross: '499950.00', recoupment: '5000.00',
+        retention: '49995.00', vat: '22319.20', ewt: '8927.68', accounts_payable: '2500.00', net_amount: '411208.12',
       },
       'Materials Test Report': { date: '2026-11-01' },
       'Certificate of Material Testing': { date_issued: '2026-11-02' },
@@ -792,34 +801,53 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(reloaded.history.at(-1).details.changes.length, items.length);
   });
 
-  await t.test('Final Billing calculates the certificate and preserves older figures until adjusted gross is entered', async () => {
+  await t.test('Final Billing preserves earlier manual values and saves and resets certificate overrides', async () => {
     const { id } = await success('/transactions', post({ project_id: project.id, type: 'final' }, auditor), 201);
     const path = `/transactions/${id}`;
     let billing = await success(path, { cookie: auditor });
     const certificate = (record) => record.checklist.find(({ label }) => label === 'Certificate of Payment');
     const { id: certificateId, field_definitions } = certificate(billing);
     assert.deepEqual(field_definitions.filter(({ computed }) => computed).map(({ key }) => key),
-      ['retention', 'vat', 'ewt', 'net_amount']);
+      ['adjusted_gross', 'retention', 'vat', 'ewt', 'net_amount']);
 
     const legacy = { gross: '10.00', vat: '1.00', net_amount: '9.00' };
     await db.pool.query('UPDATE checklist_items SET custom = true, document_fields = $2 WHERE id = $1', [certificateId, legacy]);
     await migrate(db);
     billing = await success(path, { cookie: auditor });
     assert.equal(billing.checklist.filter(({ label }) => label === 'Certificate of Payment').length, 1);
-    const save = (document_fields) => success(`${path}/checklist`, patch({
-      revision: billing.revision, items: [{ id: certificateId, state: 'Checked', document_fields }],
-    }, auditor));
-    billing = await save({ vat: '0.00' });
-    assert.deepEqual(certificate(billing).document_fields, legacy);
-
-    billing = await save({ adjusted_gross: '0.56' });
     assert.deepEqual(certificate(billing).document_fields, {
-      gross: '10.00', adjusted_gross: '0.56', retention: '0.06', vat: '0.03', ewt: '0.01', net_amount: '9.90',
+      ...legacy, adjusted_gross: '10.00', retention: '1.00', ewt: '0.18', vat_overridden: true, net_amount_overridden: true,
     });
-    billing = await save({ accounts_payable: '1.00' });
-    assert.equal(certificate(billing).document_fields.net_amount, '8.90');
-    billing = await save({ adjusted_gross: null });
-    assert.deepEqual(certificate(billing).document_fields, { gross: '10.00', accounts_payable: '1.00' });
+    const change = (document_fields) => patch({
+      revision: billing.revision, items: [{ id: certificateId, state: 'Checked', document_fields }],
+    }, auditor);
+    const save = (document_fields) => success(`${path}/checklist`, change(document_fields));
+    for (const invalid of [{ vat_overridden: 'yes' }, { gross_overridden: true }, { vat: '0.123' }]) {
+      assert.equal((await request(`${path}/checklist`, change(invalid))).status, 400);
+    }
+    billing = await save({
+      gross: '100', liquidated_damage: '10', adjusted_gross: '80', adjusted_gross_overridden: true,
+      retention: '1.25', retention_overridden: true, vat: '2', ewt: '0.95', ewt_overridden: true,
+      net_amount: '-7.77', recoupment: '3', accounts_payable: '2',
+    });
+    const overridden = {
+      gross: '100.00', liquidated_damage: '10.00', adjusted_gross: '80.00', adjusted_gross_overridden: true,
+      recoupment: '3.00', retention: '1.25', retention_overridden: true, vat: '2.00', vat_overridden: true,
+      ewt: '0.95', ewt_overridden: true, accounts_payable: '2.00', net_amount: '-7.77', net_amount_overridden: true,
+    };
+    assert.deepEqual(certificate(await success(path, { cookie: auditor })).document_fields, overridden);
+    assert.deepEqual(billing.history.at(-1).details.changes[0].after.document_fields, overridden);
+
+    billing = await save({ net_amount_overridden: false });
+    assert.equal(certificate(billing).document_fields.net_amount, '80.80');
+    billing = await save({ retention_overridden: false, vat_overridden: false, ewt_overridden: false });
+    assert.equal(certificate(billing).document_fields.adjusted_gross, '80.00');
+    assert.equal(certificate(billing).document_fields.net_amount, '72.00');
+    billing = await save({ adjusted_gross_overridden: false, adjusted_gross: '0.56' });
+    assert.deepEqual(certificate(billing).document_fields, {
+      gross: '100.00', liquidated_damage: '10.00', adjusted_gross: '90.00', recoupment: '3.00',
+      retention: '9.00', vat: '4.02', ewt: '1.61', accounts_payable: '2.00', net_amount: '70.37',
+    });
 
     await db.pool.query('DELETE FROM checklist_items WHERE id = $1', [certificateId]);
     await migrate(db);

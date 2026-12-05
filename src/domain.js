@@ -73,10 +73,10 @@ export function oneOf(value, choices, label) {
   return value;
 }
 
-export function amount(value, label) {
+export function amount(value, label, options) {
   const input = text(value, label, 23);
   if (input == null) return null;
-  const parsed = parsePesoAmount(input);
+  const parsed = parsePesoAmount(input, options);
   if (parsed.error === 'format') {
     throw new RequestError(400, `Enter ${label.toLowerCase()} in pesos with at most two decimal places.`);
   }

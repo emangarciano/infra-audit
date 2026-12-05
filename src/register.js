@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { complianceDescription, complianceReasons } from '../public/checklist-compliance.js';
 import { createAmendment, readContractDetails, readTransactionAmendments } from './amendments.js';
-import { checklistFields, updateDocumentFields } from './bac-fields.js';
+import { checklistFields, checklistItemDetails, updateDocumentFields } from './bac-fields.js';
 import { RequestError } from './database.js';
 import {
   addCalendarDays, amount, amountForCopy, auditRoles, checklistStates, date, id, movementKinds,
@@ -361,9 +361,8 @@ export async function readTransaction(client, user, transactionId) {
   const items = await checklist(client, transactionId);
   const orderedItems = record.type === 'bac' ? groupBacChecklist(items) : items;
   const amendments = record.type === 'progress' ? await readTransactionAmendments(client, transactionId) : undefined;
-  return { ...record, history, project_summary, amendments, checklist: orderedItems.map((item) => ({
-    ...item, field_definitions: checklistFields(record.type, item),
-  })) };
+  return { ...record, history, project_summary, amendments,
+    checklist: orderedItems.map((item) => checklistItemDetails(record.type, item)) };
 }
 
 export async function addTransactionAmendment(client, user, transactionId, body) {

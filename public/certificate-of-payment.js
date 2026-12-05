@@ -1,5 +1,7 @@
 export const certificateOfPaymentLabel = 'Certificate of Payment';
-export const certificateCalculatedFields = ['retention', 'vat', 'ewt', 'net_amount'];
+export const certificateCalculatedFields = ['adjusted_gross', 'retention', 'vat', 'ewt', 'net_amount'];
+export const certificateOverrideKey = (key) => `${key}_overridden`;
+export const certificateOverrideAmountOptions = (key) => ({ signed: true, maxWholeDigits: key === 'net_amount' ? 14 : 13 });
 
 const centavos = (amount) => amount ? BigInt(amount.replace('.', '')) : 0n;
 
@@ -9,28 +11,50 @@ function formatAmount(value) {
   return `${sign}${digits.slice(0, -2)}.${digits.slice(-2)}`;
 }
 
-// The inputs are nonnegative peso amounts normalized to two decimal places.
-export function certificateAmounts(fields, previous) {
-  if (!fields.adjusted_gross) {
-    // Keep figures entered before this certificate had an adjusted gross field.
-    return Object.fromEntries(certificateCalculatedFields.map((key) => [
-      key, previous.adjusted_gross ? null : previous[key] ?? null,
-    ]));
-  }
+function roundCentavos(numerator, denominator) {
+  if (numerator < 0n) return -roundCentavos(-numerator, denominator);
+  return (numerator + denominator / 2n) / denominator;
+}
 
-  const adjustedGross = centavos(fields.adjusted_gross);
-  // Round each finished deduction half up in centavos. The tax rates on
-  // adjusted gross divided by 1.12 are exactly 5/112 and 2/112.
-  const vat = (adjustedGross * 5n + 56n) / 112n;
-  const ewt = (adjustedGross * 2n + 56n) / 112n;
-  const retention = (adjustedGross + 5n) / 10n;
+function adjustedGrossAmount(fields) {
+  return fields.gross ? formatAmount(centavos(fields.gross) - centavos(fields.liquidated_damage)) : null;
+}
+
+// Nonblank inputs are peso amounts normalized to two decimal places.
+export function certificateAmounts(fields) {
+  const effective = (key, calculated) => fields[certificateOverrideKey(key)] ? fields[key] ?? null : calculated;
+  const adjusted_gross = effective('adjusted_gross', adjustedGrossAmount(fields));
+  const adjustedGross = centavos(adjusted_gross);
+  // Dividing by 1.12 and applying the tax rates is exactly 5/112 and 2/112.
+  const retention = effective('retention', adjusted_gross && formatAmount(roundCentavos(adjustedGross, 10n)));
+  const vat = effective('vat', adjusted_gross && formatAmount(roundCentavos(adjustedGross * 5n, 112n)));
+  const ewt = effective('ewt', adjusted_gross && formatAmount(roundCentavos(adjustedGross * 2n, 112n)));
   const net = centavos(fields.gross) - centavos(fields.liquidated_damage) - centavos(fields.recoupment)
-    - retention - vat - ewt - centavos(fields.accounts_payable);
+    - centavos(retention) - centavos(vat) - centavos(ewt) - centavos(fields.accounts_payable);
+  const net_amount = effective('net_amount', fields.gross ? formatAmount(net) : null);
+  return { adjusted_gross, retention, vat, ewt, net_amount };
+}
 
-  return {
-    retention: formatAmount(retention),
-    vat: formatAmount(vat),
-    ewt: formatAmount(ewt),
-    net_amount: fields.gross ? formatAmount(net) : null,
-  };
+export function applyCertificateAmounts(fields) {
+  const updated = { ...fields };
+  for (const [key, value] of Object.entries(certificateAmounts(fields))) {
+    if (value === null) delete updated[key];
+    else updated[key] = value;
+    if (!updated[certificateOverrideKey(key)]) delete updated[certificateOverrideKey(key)];
+  }
+  return updated;
+}
+
+export function readCertificateFields(fields) {
+  const updated = { ...fields };
+  // Before overrides existed, adjusted gross was entered manually. Preserve it
+  // if it differs from the formula, along with older manually entered deductions.
+  if (fields.adjusted_gross && fields.adjusted_gross !== adjustedGrossAmount(fields)) {
+    updated.adjusted_gross_overridden = true;
+  } else if (!fields.adjusted_gross && !fields.adjusted_gross_overridden) {
+    for (const key of certificateCalculatedFields) {
+      if (fields[key] != null) updated[certificateOverrideKey(key)] = true;
+    }
+  }
+  return applyCertificateAmounts(updated);
 }

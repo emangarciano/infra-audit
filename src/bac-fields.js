@@ -1,6 +1,9 @@
 import { parseGroupedNumber } from '../public/grouped-number.js';
 import { parseProgressPercentage } from '../public/progress-percentage.js';
-import { certificateAmounts, certificateCalculatedFields, certificateOfPaymentLabel } from '../public/certificate-of-payment.js';
+import {
+  applyCertificateAmounts, certificateCalculatedFields, certificateOfPaymentLabel,
+  certificateOverrideAmountOptions, certificateOverrideKey, readCertificateFields,
+} from '../public/certificate-of-payment.js';
 import { RequestError } from './database.js';
 import { amount, date, oneOf, text } from './domain.js';
 
@@ -23,9 +26,9 @@ const fields = {
   progress: { label: 'Progress %', kind: 'progress-percentage' },
   time_elapsed: { label: 'Time elapsed', kind: 'number' },
   slippage: { label: 'Slippage', kind: 'signed-number' },
-  gross: { label: 'Gross', kind: 'amount' },
+  gross: { label: 'Gross Amount', kind: 'amount' },
   adjusted_gross: { label: 'Adjusted Gross Amount', kind: 'amount' },
-  liquidated_damage: { label: 'Liquidated Damage', kind: 'amount' },
+  liquidated_damage: { label: 'Liquidated Damages', kind: 'amount' },
   recoupment: { label: 'Recoupment', kind: 'amount' },
   retention: { label: 'Retention', kind: 'amount' },
   vat: { label: '5% VAT', kind: 'amount' },
@@ -36,7 +39,7 @@ const fields = {
 
 const performanceSecurityFields = ['effectivity_date', 'surety_name', 'reference', 'includes_after_completion'];
 const certificateFields = [
-  'gross', 'adjusted_gross', 'liquidated_damage', 'recoupment', 'retention', 'vat', 'ewt', 'accounts_payable', 'net_amount',
+  'gross', 'liquidated_damage', 'adjusted_gross', 'recoupment', 'retention', 'vat', 'ewt', 'accounts_payable', 'net_amount',
 ];
 
 const documents = {
@@ -76,6 +79,13 @@ export function checklistFields(type, item) {
   return (keys ?? []).map((key) => ({ key, ...fields[key] }));
 }
 
+export function checklistItemDetails(type, item) {
+  const field_definitions = checklistFields(type, item);
+  const document_fields = field_definitions.some(({ computed }) => computed)
+    ? readCertificateFields(item.document_fields) : item.document_fields;
+  return { ...item, field_definitions, document_fields };
+}
+
 function decimal(value, label, signed = false) {
   const input = text(typeof value === 'number' ? String(value) : value, label);
   if (input === null) return null;
@@ -105,20 +115,25 @@ export function updateDocumentFields(current, input, definitions) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new RequestError(400, 'Document fields must be an object.');
   }
-  const updated = { ...current };
+  const computedFields = definitions.filter(({ computed }) => computed);
+  const overrideKeys = computedFields.map(({ key }) => certificateOverrideKey(key));
+  const updated = computedFields.length ? readCertificateFields(current) : { ...current };
+  for (const key of overrideKeys) {
+    if (!Object.hasOwn(input, key)) continue;
+    if (oneOf(input[key], [true, false], 'Calculation override')) updated[key] = true;
+    else delete updated[key];
+  }
   for (const [key, value] of Object.entries(input)) {
+    if (overrideKeys.includes(key)) continue;
     const definition = definitions.find((field) => field.key === key);
     if (!definition) throw new RequestError(400, 'Unexpected field for this checklist item.');
-    if (definition.computed || value === current[key]) continue;
-    const normalized = validate[definition.kind](value, definition.label);
+    if (definition.computed && !updated[certificateOverrideKey(key)]) continue;
+    if (value === updated[key]) continue;
+    const normalized = definition.computed
+      ? amount(value, definition.label, certificateOverrideAmountOptions(key))
+      : validate[definition.kind](value, definition.label);
     if (normalized === null) delete updated[key];
     else updated[key] = normalized;
   }
-  if (definitions.some(({ computed }) => computed)) {
-    for (const [key, value] of Object.entries(certificateAmounts(updated, current))) {
-      if (value === null) delete updated[key];
-      else updated[key] = value;
-    }
-  }
-  return updated;
+  return computedFields.length ? applyCertificateAmounts(updated) : updated;
 }
