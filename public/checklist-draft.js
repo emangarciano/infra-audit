@@ -1,3 +1,5 @@
+import { certificateAmounts } from './certificate-of-payment.js';
+
 export function checklistDraftStore(accountId, transactionId) {
   const key = `pacco:checklist-draft:${accountId}:${transactionId}`;
   let stored;
@@ -31,7 +33,12 @@ export function applyChecklistEdits(items, edits = []) {
   const byId = new Map(edits.map((edit) => [edit.id, edit]));
   return items.map((item) => {
     const edit = byId.get(item.id);
-    return edit ? { ...item, ...edit, document_fields: { ...item.document_fields, ...edit.document_fields } } : item;
+    if (!edit) return item;
+    const documentFields = { ...item.document_fields, ...edit.document_fields };
+    if (edit.document_fields && item.field_definitions.some(({ computed }) => computed)) {
+      Object.assign(documentFields, certificateAmounts(documentFields, item.document_fields));
+    }
+    return { ...item, ...edit, document_fields: documentFields };
   });
 }
 
@@ -45,7 +52,8 @@ export function checklistItemEdit(item, state, details) {
   if ((details.compliance_details ?? null) !== (item.compliance_details ?? null)) {
     edit.compliance_details = details.compliance_details;
   }
-  const fields = item.field_definitions.flatMap(({ key }) => {
+  const fields = item.field_definitions.flatMap(({ key, computed }) => {
+    if (computed) return [];
     const value = details.document_fields[key] ?? null;
     const saved = item.document_fields[key] ?? null;
     return value === saved ? [] : [[key, value]];

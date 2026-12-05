@@ -3,6 +3,7 @@ import { formatGroupedNumber, parseGroupedNumber } from './grouped-number.js';
 import { parseProgressPercentage } from './progress-percentage.js';
 import { complianceDescription, complianceReasons, documentComplianceHistory } from './checklist-compliance.js';
 import { applyChecklistEdits, checklistDraftStore, checklistItemEdit, checklistSaveItems } from './checklist-draft.js';
+import { certificateAmounts } from './certificate-of-payment.js';
 
 const screen = document.querySelector('#screen');
 const toast = document.querySelector('#toast');
@@ -1103,8 +1104,9 @@ function documentFieldValue(value) {
 }
 
 function documentFields(item) {
-  return item.field_definitions.map(({ key, label, kind }) => {
+  return item.field_definitions.map(({ key, label, kind, computed }) => {
     const value = item.document_fields[key];
+    if (computed) return field(label, key, formatGroupedNumber(value ?? ''), 'readonly data-computed');
     if (kind === 'boolean') return select(label, key, booleanOptions, value ?? '');
     if (kind === 'progress-percentage') {
       return field(label, key, parseProgressPercentage(value).value ?? value ?? '',
@@ -1121,11 +1123,11 @@ function documentFields(item) {
 }
 
 function documentBadges(item, values) {
-  const details = item.field_definitions.map(({ key, label, kind }) => {
+  const details = item.field_definitions.map(({ key, label, kind, computed }) => {
     const value = values.document_fields[key];
     if (kind === 'progress-percentage') return [label, parseProgressPercentage(value).value ?? value];
     if (kind === 'amount' || kind === 'number' || kind === 'signed-number') {
-      const number = parseGroupedNumber(value, { signed: kind === 'signed-number' });
+      const number = parseGroupedNumber(value, { signed: computed || kind === 'signed-number' });
       return [label, number === undefined ? value : formatGroupedNumber(number)];
     }
     return [label, value];
@@ -1382,6 +1384,20 @@ async function saveChecklistAmendment(modal, form, values, amendment) {
   }
 }
 
+function bindCertificateAmounts(form, previous) {
+  const inputs = [...form.querySelectorAll('[data-numeric="amount"]')];
+  const outputs = form.querySelectorAll('[data-computed]');
+  const refresh = () => {
+    const fields = Object.fromEntries(inputs.map((input) => [input.name, numericInputValue(input).value]));
+    if (Object.values(fields).includes(undefined)) fields.gross = null;
+    const amounts = certificateAmounts(fields, previous);
+    for (const output of outputs) output.value = formatGroupedNumber(amounts[output.name] ?? '');
+  };
+  refresh();
+  form.addEventListener('input', refresh);
+  form.addEventListener('submit', refresh);
+}
+
 function openDocumentDetails(modal, item, { draft, history, trigger, confirm, amendment }) {
   const heading = `<h2 id="document-dialog-title">${escape(checklistDocumentName(item))}</h2>`;
   const historyMarkup = `<details class="compliance-history"${confirm ? '' : ' open'}>
@@ -1396,6 +1412,7 @@ function openDocumentDetails(modal, item, { draft, history, trigger, confirm, am
     modal.showModal();
     return;
   }
+  const hasCalculatedAmounts = item.field_definitions.some(({ computed }) => computed);
   modal.innerHTML = `${heading}
     <form class="stack">
       ${item.state === 'Checked' ? '' : `<details class="compliance-details" open>
@@ -1407,6 +1424,7 @@ function openDocumentDetails(modal, item, { draft, history, trigger, confirm, am
           ${remarks('Additional details', 'compliance_details', draft.compliance_details)}
         </div>
       </details>`}
+      ${hasCalculatedAmounts ? '<p class="muted">Enter Adjusted Gross Amount to calculate VAT, EWT, and retention. Enter Gross to calculate Net Amount. Blank deductions count as zero.</p>' : ''}
       ${item.field_definitions.length ? `<div class="grid">${documentFields({ ...item, ...draft })}</div>` : ''}
       ${amendment ? `
         <div class="notice error" role="alert" data-amendment-error tabindex="-1" hidden></div>
@@ -1420,6 +1438,7 @@ function openDocumentDetails(modal, item, { draft, history, trigger, confirm, am
   const form = modal.querySelector('form');
   if (amendment) bindChecklistAmendmentFields(form, amendment.projectId);
   bindNumericInputs(form);
+  if (hasCalculatedAmounts) bindCertificateAmounts(form, item.document_fields);
   const initial = JSON.stringify([...new FormData(form)]);
   form.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.isComposing && !event.shiftKey &&
@@ -1437,9 +1456,10 @@ function openDocumentDetails(modal, item, { draft, history, trigger, confirm, am
       remarks: values.get('remarks').trim() || null,
       compliance_reasons: item.state === 'Checked' ? draft.compliance_reasons : values.getAll('compliance_reasons'),
       compliance_details: item.state === 'Checked' ? draft.compliance_details : values.get('compliance_details').trim() || null,
-      document_fields: Object.fromEntries(item.field_definitions.map(({ key, kind }) => {
+      document_fields: Object.fromEntries(item.field_definitions.map(({ key, kind, computed }) => {
         const value = values.get(key).trim();
         if (value === '') return [key, null];
+        if (computed) return [key, value.replaceAll(',', '')];
         if (kind === 'boolean') return [key, value === 'true'];
         if (kind === 'amount') return [key, parsePesoAmount(value).value ?? value];
         if (kind === 'progress-percentage') return [key, parseProgressPercentage(value).value ?? value];

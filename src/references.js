@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { certificateOfPaymentLabel } from '../public/certificate-of-payment.js';
 import { types, text } from './domain.js';
 
 const bacGroupRanges = [
@@ -77,7 +78,7 @@ export async function loadReferences(env = process.env) {
       'AIR',
       'Progress Photos',
       'Time Elapsed & Work Accomplished',
-      'Certificate of Payment',
+      certificateOfPaymentLabel,
       'Actual PERT/CPM/S-Curves',
       'Materials Test Report',
       'Certificate of Material Testing',
@@ -101,6 +102,12 @@ export async function loadReferences(env = process.env) {
   } else if (env.PACCO_DEVELOPMENT_FIXTURES === '1') {
     for (const type of Object.keys(types).filter((key) => key !== 'bac')) {
       checklists[type] ??= ['Development fixture — sample requirement A', 'Development fixture — sample requirement B'];
+    }
+  }
+  for (const type of ['progress', 'final']) {
+    checklists[type] ??= [];
+    if (!checklists[type].some((label) => label.toLowerCase() === certificateOfPaymentLabel.toLowerCase())) {
+      checklists[type].push(certificateOfPaymentLabel);
     }
   }
   if (!checklists.progress.some((label) => label.toLowerCase() === 'amendments')) {

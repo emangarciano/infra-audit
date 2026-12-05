@@ -1,5 +1,6 @@
 import { parseGroupedNumber } from '../public/grouped-number.js';
 import { parseProgressPercentage } from '../public/progress-percentage.js';
+import { certificateAmounts, certificateCalculatedFields, certificateOfPaymentLabel } from '../public/certificate-of-payment.js';
 import { RequestError } from './database.js';
 import { amount, date, oneOf, text } from './domain.js';
 
@@ -23,6 +24,7 @@ const fields = {
   time_elapsed: { label: 'Time elapsed', kind: 'number' },
   slippage: { label: 'Slippage', kind: 'signed-number' },
   gross: { label: 'Gross', kind: 'amount' },
+  adjusted_gross: { label: 'Adjusted Gross Amount', kind: 'amount' },
   liquidated_damage: { label: 'Liquidated Damage', kind: 'amount' },
   recoupment: { label: 'Recoupment', kind: 'amount' },
   retention: { label: 'Retention', kind: 'amount' },
@@ -33,6 +35,9 @@ const fields = {
 };
 
 const performanceSecurityFields = ['effectivity_date', 'surety_name', 'reference', 'includes_after_completion'];
+const certificateFields = [
+  'gross', 'adjusted_gross', 'liquidated_damage', 'recoupment', 'retention', 'vat', 'ewt', 'accounts_payable', 'net_amount',
+];
 
 const documents = {
   bac: new Map([
@@ -53,9 +58,6 @@ const documents = {
     ['air', ['date', 'progress']],
     ['time elapsed & work accomplished', ['time_elapsed', 'slippage']],
     ['time elapsed', ['time_elapsed', 'slippage']],
-    ['certificate of payment', [
-      'gross', 'liquidated_damage', 'recoupment', 'retention', 'vat', 'ewt', 'accounts_payable', 'net_amount',
-    ]],
     ['materials test report', ['date']],
     ['certificate of material testing', ['date_issued']],
     ['quality control assurance', ['start_date', 'end_date']],
@@ -67,6 +69,9 @@ const documents = {
 };
 
 export function checklistFields(type, item) {
+  if ((type === 'progress' || type === 'final') && item.label.trim().toLowerCase() === certificateOfPaymentLabel.toLowerCase()) {
+    return certificateFields.map((key) => ({ key, ...fields[key], computed: certificateCalculatedFields.includes(key) }));
+  }
   const keys = item.custom ? null : documents[type]?.get(item.label.toLowerCase());
   return (keys ?? []).map((key) => ({ key, ...fields[key] }));
 }
@@ -104,10 +109,16 @@ export function updateDocumentFields(current, input, definitions) {
   for (const [key, value] of Object.entries(input)) {
     const definition = definitions.find((field) => field.key === key);
     if (!definition) throw new RequestError(400, 'Unexpected field for this checklist item.');
-    if (value === current[key]) continue;
+    if (definition.computed || value === current[key]) continue;
     const normalized = validate[definition.kind](value, definition.label);
     if (normalized === null) delete updated[key];
     else updated[key] = normalized;
+  }
+  if (definitions.some(({ computed }) => computed)) {
+    for (const [key, value] of Object.entries(certificateAmounts(updated, current))) {
+      if (value === null) delete updated[key];
+      else updated[key] = value;
+    }
   }
   return updated;
 }

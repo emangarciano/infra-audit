@@ -215,3 +215,25 @@ SELECT t.project_id, i.transaction_id, 'checklist', 'Database migration',
            'before', NULL, 'after', to_jsonb(i) - 'transaction_id'
        )))
 FROM added_items i JOIN revised_transactions t ON t.id = i.transaction_id;
+
+WITH revised_transactions AS (
+    UPDATE transactions t SET revision = revision + 1
+    WHERE type IN ('progress', 'final') AND NOT EXISTS (
+        SELECT 1 FROM checklist_items i WHERE i.transaction_id = t.id
+        AND lower(btrim(i.label)) = 'certificate of payment'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM audit_events e WHERE e.transaction_id = t.id AND e.kind = 'void'
+    )
+    RETURNING id, project_id
+), added_items AS (
+    INSERT INTO checklist_items (transaction_id, label, state)
+    SELECT id, 'Certificate of Payment', 'N/A' FROM revised_transactions
+    RETURNING *
+)
+INSERT INTO audit_events (project_id, transaction_id, kind, actor_name, actual_on, details)
+SELECT t.project_id, i.transaction_id, 'checklist', 'Database migration',
+       (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila')::date,
+       jsonb_build_object('changes', jsonb_build_array(jsonb_build_object(
+           'before', NULL, 'after', to_jsonb(i) - 'transaction_id'
+       )))
+FROM added_items i JOIN revised_transactions t ON t.id = i.transaction_id;
