@@ -15,26 +15,30 @@ async function findKey(issuer, kid) {
   return keySet.keys.find((key) => key.kid === kid && key.kty === 'RSA' && key.alg === 'RS256');
 }
 
-export async function verifyAccess(request, issuer, audience) {
+export async function verifyAccess(request, issuer, audience, report = () => {}) {
   const token = request.headers.get('cf-access-jwt-assertion');
-  if (!issuer || !audience || !token || token.length > 16384) return false;
+  if (!issuer || !audience || !token || token.length > 16384) { report('missing'); return false; }
   const parts = token.split('.');
-  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return false;
+  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) { report('format'); return false; }
   const [headerSegment, payloadSegment, signature] = parts;
   try {
     const header = JSON.parse(Buffer.from(headerSegment, 'base64url'));
     const payload = JSON.parse(Buffer.from(payloadSegment, 'base64url'));
     const now = Date.now() / 1000;
     if (header.alg !== 'RS256' || typeof header.kid !== 'string' ||
-        payload.iss !== issuer || !Array.isArray(payload.aud) || !payload.aud.includes(audience) ||
         !Number.isFinite(payload.exp) || payload.exp <= now ||
-        (payload.nbf !== undefined && (!Number.isFinite(payload.nbf) || payload.nbf > now))) return false;
+        (payload.nbf !== undefined && (!Number.isFinite(payload.nbf) || payload.nbf > now))) { report('claims'); return false; }
+    if(payload.iss !== issuer) { report('issuer'); return false; }
+    if(!Array.isArray(payload.aud) || !payload.aud.includes(audience)) { report('audience'); return false; }
     const jwk = await findKey(issuer, header.kid);
-    if (!jwk) return false;
+    if (!jwk) { report('key'); return false; }
     const key = await crypto.subtle.importKey('jwk', jwk, algorithm, false, ['verify']);
-    return await crypto.subtle.verify(algorithm, key, Buffer.from(signature, 'base64url'),
+    const verified = await crypto.subtle.verify(algorithm, key, Buffer.from(signature, 'base64url'),
       Buffer.from(headerSegment + '.' + payloadSegment));
+    if (!verified) report('signature');
+    return verified;
   } catch {
+    report('verification-error');
     return false;
   }
 }

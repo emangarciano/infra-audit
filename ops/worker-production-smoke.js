@@ -17,7 +17,7 @@ for (const path of ['/', '/app.js', '/api/session']) {
 if (!process.argv.includes('--preflight') && headers['CF-Access-Client-Id'] && headers['CF-Access-Client-Secret']) {
   for (const [path, status] of [['/', 200], ['/app.js', 200], ['/api/session', 401]]) {
     const r = await fetch(origin + path, { headers, redirect: 'manual', signal: AbortSignal.timeout(25000) });
-    console.log('Production authorized', path, r.status);
+    console.log('Production authorized', path, r.status, r.headers.get('x-pacco-access-check'), Boolean(r.headers.get('set-cookie')));
     assert.equal(r.status, status);
     if (path === '/api/session') assert.match((await r.json()).error, /sign in/i);
   }
