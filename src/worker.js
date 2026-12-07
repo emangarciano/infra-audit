@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { httpServerHandler } from 'cloudflare:node';
 import bacSource from '../docs/BAC Documentation.csv';
 import { createApp, policy } from './app.js';
+import { verifyAccess } from './worker-access.js';
 import { connectDatabase } from './database.js';
 import { loadReferences } from './references.js';
 
@@ -27,7 +28,10 @@ function authorized(request, secret) {
 
 export default {
   async fetch(request, env, ctx) {
-    if (!authorized(request, env.PACCO_PREVIEW_KEY)) {
+    const permitted = env.PACCO_ACCESS_AUDIENCE
+      ? await verifyAccess(request, env.PACCO_ACCESS_ISSUER, env.PACCO_ACCESS_AUDIENCE)
+      : authorized(request, env.PACCO_PREVIEW_KEY);
+    if (!permitted) {
       return new Response(null, { status: 401, headers: { 'Cache-Control': 'no-store' } });
     }
 
