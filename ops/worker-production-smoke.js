@@ -14,7 +14,7 @@ for (const path of ['/', '/app.js', '/api/session']) {
   assert.ok((r.status === 302 && identityRedirect) || r.status === 403, 'Cloudflare Access did not protect ' + path);
 }
 
-if (headers['CF-Access-Client-Id'] && headers['CF-Access-Client-Secret']) {
+if (!process.argv.includes('--preflight') && headers['CF-Access-Client-Id'] && headers['CF-Access-Client-Secret']) {
   for (const [path, status] of [['/', 200], ['/app.js', 200], ['/api/session', 401]]) {
     const r = await fetch(origin + path, { headers, redirect: 'manual', signal: AbortSignal.timeout(25000) });
     console.log('Production authorized', path, r.status);
