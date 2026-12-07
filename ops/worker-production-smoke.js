@@ -25,16 +25,7 @@ if (!process.argv.includes('--preflight') && headers['CF-Access-Client-Id'] && h
     if (r.status !== status && tokenCookie) {
       r = await fetch(origin + path, { ...options, headers: { ...headers, cookie: tokenCookie } });
     }
-    const gate = r.headers.get('x-pacco-access-check');
-    if (gate === 'audience' && tokenCookie) {
-      try {
-        const parts = tokenCookie.slice('CF_Authorization='.length).split('.');
-        const claims = JSON.parse(Buffer.from(parts[1], 'base64url'));
-        const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-        console.log('Access diagnostic audience IDs', JSON.stringify(audience.filter((x) => typeof x === 'string' && /^[a-f0-9]{32,64}$/.test(x))));
-      } catch { console.log('Access diagnostic cookie unavailable'); }
-    }
-    const info = { path, status: r.status, expected: status, gate,
+    const info = { path, status: r.status, expected: status,
       cookieIssued: Boolean(tokenCookie), contentType: r.headers.get('content-type') };
     console.log('Production authenticated check', JSON.stringify(info));
     let reachedApp = true;
