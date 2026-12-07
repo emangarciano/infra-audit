@@ -15,10 +15,24 @@ for (const path of ['/', '/app.js', '/api/session']) {
 }
 
 if (!process.argv.includes('--preflight') && headers['CF-Access-Client-Id'] && headers['CF-Access-Client-Secret']) {
-  for (const [path, status] of [['/', 200], ['/app.js', 200], ['/api/session', 401]]) {
-    const r = await fetch(origin + path, { headers, redirect: 'manual', signal: AbortSignal.timeout(25000) });
-    console.log('Production authorized', path, r.status, r.headers.get('x-pacco-access-check'), Boolean(r.headers.get('set-cookie')));
-    assert.equal(r.status, status);
-    if (path === '/api/session') assert.match((await r.json()).error, /sign in/i);
+  const cases = [['/api/session', 401], ['/', 200], ['/app.js', 200]];
+  const results = [];
+  for (const [path, status] of cases) {
+    const options = { headers, redirect: 'manual', signal: AbortSignal.timeout(25000) };
+    let r = await fetch(origin + path, options);
+    const tokenCookie = r.headers.getSetCookie().map((cookie) => cookie.split(';')[0])
+      .find((cookie) => cookie.startsWith('CF_Authorization=') && cookie.length > 'CF_Authorization='.length);
+    if (r.status !== status && tokenCookie) {
+      r = await fetch(origin + path, { ...options, headers: { ...headers, cookie: tokenCookie } });
+    }
+    const info = { path, status: r.status, expected: status, gate: r.headers.get('x-pacco-access-check'),
+      cookieIssued: Boolean(tokenCookie), contentType: r.headers.get('content-type') };
+    console.log('Production authenticated check', JSON.stringify(info));
+    let reachedApp = true;
+    if (path === '/api/session') {
+      try { reachedApp = /sign in/i.test((await r.json()).error); } catch { reachedApp = false; }
+    }
+    results.push(r.status === status && reachedApp);
   }
+  assert.ok(results.every(Boolean), 'One or more authorized requests did not reach the app.');
 }

@@ -30,7 +30,8 @@ export default {
   async fetch(request, env, ctx) {
     let accessCheck = 'unavailable';
     const permitted = env.PACCO_ACCESS_AUDIENCE
-      ? await verifyAccess(request, env.PACCO_ACCESS_ISSUER, env.PACCO_ACCESS_AUDIENCE, reason => { accessCheck = reason; })
+      ? (ctx.access?.aud === env.PACCO_ACCESS_AUDIENCE ||
+         await verifyAccess(request, env.PACCO_ACCESS_ISSUER, env.PACCO_ACCESS_AUDIENCE, (reason) => { accessCheck = reason; }))
       : authorized(request, env.PACCO_PREVIEW_KEY);
     if (!permitted) {
       return new Response(null, { status: 401, headers: { 'Cache-Control': 'no-store', 'X-Pacco-Access-Check': accessCheck } });

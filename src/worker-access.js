@@ -16,7 +16,9 @@ async function findKey(issuer, kid) {
 }
 
 export async function verifyAccess(request, issuer, audience, report = () => {}) {
-  const token = request.headers.get('cf-access-jwt-assertion');
+  const cookie = request.headers.get('cookie')?.split(';').map((value) => value.trim())
+    .find((value) => value.startsWith('CF_Authorization='));
+  const token = request.headers.get('cf-access-jwt-assertion') ?? cookie?.slice('CF_Authorization='.length);
   if (!issuer || !audience || !token || token.length > 16384) { report('missing'); return false; }
   const parts = token.split('.');
   if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) { report('format'); return false; }
