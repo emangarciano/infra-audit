@@ -69,7 +69,7 @@ export function escapeHtml(value) {
   })[character]);
 }
 
-export async function loadReferences(env = process.env) {
+export async function loadReferences(env = process.env, { bacSource } = {}) {
   const checklists = {
     advance: ['COA Received Contract', 'Billboard Photo', 'Letter Request', 'Advance Payment Bond'],
     progress: [
@@ -114,7 +114,7 @@ export async function loadReferences(env = process.env) {
     checklists.progress.push('Amendments');
   }
   if (!Object.hasOwn(checklists, 'bac')) {
-    const source = await readFile(new URL('../docs/BAC Documentation.csv', import.meta.url), 'utf8');
+    const source = bacSource ?? await readFile(new URL('../docs/BAC Documentation.csv', import.meta.url), 'utf8');
     checklists.bac = source.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((row) => {
       const cell = /^(?:"((?:[^"]|"")*)"|([^",]+))$/.exec(row);
       if (!cell) throw new Error('Each BAC checklist row must contain one requirement label.');

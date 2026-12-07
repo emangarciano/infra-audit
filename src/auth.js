@@ -6,7 +6,7 @@ const deriveKey = promisify(scrypt);
 const sessionCookie = 'pacco_session';
 const pinPattern = /^[0-9]{4}$/;
 const usernamePattern = /^[a-z0-9._-]{1,64}$/;
-const dummyPin = hashPin('0000');
+let dummyPin;
 
 function digest(token) {
   return createHash('sha256').update(token).digest('hex');
@@ -55,7 +55,7 @@ export async function logIn(client, body) {
     [name],
   );
   const account = lookup.rows[0];
-  const valid = await verifyPin(body.pin, account?.pin_verifier ?? await dummyPin);
+  const valid = await verifyPin(body.pin, account?.pin_verifier ?? await (dummyPin ??= hashPin('0000')));
   if (!account?.active) return { status: 401, error: 'The username or PIN is incorrect.' };
   if (account.locked) return { status: 423, error: 'This account is locked for 15 minutes after five failed attempts.' };
   if (!valid) {

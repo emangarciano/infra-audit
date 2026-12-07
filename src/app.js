@@ -9,8 +9,7 @@ import {
   listContractors, listProjects, listTransactions, lookups, readProject, readSlip, readTransaction, saveChecklist,
 } from './register.js';
 
-const publicFiles = fileURLToPath(new URL('../public/', import.meta.url));
-const policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+export const policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 function payload(req) {
   if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
@@ -35,7 +34,7 @@ function browserOrigin(value) {
   return url;
 }
 
-export function createApp(database, references, { origin, preview } = {}) {
+export function createApp(database, references, { origin, preview, serveStatic = true } = {}) {
   const configuredOrigin = browserOrigin(origin);
   const secureOrigin = configuredOrigin?.protocol === 'https:';
   const app = express();
@@ -147,7 +146,9 @@ export function createApp(database, references, { origin, preview } = {}) {
   }));
 
   preview?.mount(app);
-  app.use(express.static(publicFiles));
+  if (serveStatic) {
+    app.use(express.static(fileURLToPath(new URL('../public/', import.meta.url))));
+  }
   app.use((_req, _res, next) => next(new RequestError(404, 'Page not found.')));
   app.use((error, _req, res, _next) => {
     const status = error instanceof RequestError ? error.status : error.status === 400 || error.status === 413 ? error.status : 500;

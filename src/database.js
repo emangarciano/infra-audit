@@ -26,6 +26,7 @@ export async function isInMaintenance(path = maintenanceFile) {
 export function connectDatabase(connectionString = process.env.DATABASE_URL, options = {}) {
   if (!connectionString) throw new Error('Set DATABASE_URL to the PostgreSQL database.');
   const pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 5000 });
+  const checkMaintenance = options.checkMaintenance ?? (() => isInMaintenance(options.maintenanceFile));
   pool.on('error', (error) => console.error('PostgreSQL connection failed:', error.message));
 
   return {
@@ -35,7 +36,7 @@ export function connectDatabase(connectionString = process.env.DATABASE_URL, opt
       try {
         await client.query('BEGIN');
         const result = await client.query('SELECT pg_try_advisory_xact_lock_shared($1) AS ready', [maintenanceLock]);
-        if (!result.rows[0].ready || await isInMaintenance(options.maintenanceFile)) {
+        if (!result.rows[0].ready || await checkMaintenance()) {
           throw new RequestError(503, 'The system is undergoing maintenance. Keep this page open and try again later.');
         }
         const value = await work(client);
