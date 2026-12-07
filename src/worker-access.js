@@ -31,7 +31,8 @@ export async function verifyAccess(request, issuer, audience, report = () => {})
         !Number.isFinite(payload.exp) || payload.exp <= now ||
         (payload.nbf !== undefined && (!Number.isFinite(payload.nbf) || payload.nbf > now))) { report('claims'); return false; }
     if(payload.iss !== issuer) { report('issuer'); return false; }
-    if(!Array.isArray(payload.aud) || !payload.aud.includes(audience)) { report('audience'); return false; }
+    const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    if (!audiences.includes(audience)) { report('audience'); return false; }
     const jwk = await findKey(issuer, header.kid);
     if (!jwk) { report('key'); return false; }
     const key = await crypto.subtle.importKey('jwk', jwk, algorithm, false, ['verify']);
