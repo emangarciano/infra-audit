@@ -376,7 +376,7 @@ function bindProjectBrowser(container, projects, chooseProject) {
     return `<section class="table-panel project-table${tableClass}" aria-label="Project results" tabindex="0"><table>
       <thead><tr>${chooseProject
         ? '<th scope="col">Project name</th><th scope="col">Project reference</th><th scope="col">Contractor</th>'
-        : '<th scope="col">Ref</th><th scope="col">Name</th><th scope="col" class="project-amount">Amount</th>'}</tr></thead>
+        : '<th scope="col">Ref</th><th scope="col">Name</th><th scope="col">Location</th><th scope="col" class="project-amount">Amount</th>'}</tr></thead>
       <tbody>${rows.map((project, index) => chooseProject
         ? `<tr><td><button class="link project-choice" type="button" data-project-choice="${index}"
           aria-label="${escape(projectLabel(project.title, project.reference))}, ${escape(project.contractor?.trim() || missingContractor)}">${escape(project.title)}</button></td>
@@ -385,6 +385,7 @@ function bindProjectBrowser(container, projects, chooseProject) {
           <td>${contractorTable
             ? `${escape(project.title)}<a class="project-row-link" href="#project/${project.id}" aria-label="Open ${escape(project.title)}"></a>`
             : `<a class="project-link" href="#project/${project.id}">${escape(project.title)}</a>`}</td>
+          <td>${escape(projectLocation(project) || '—')}</td>
           <td class="project-amount">${project.contract_amount == null ? '—' : pesoCurrency.format(project.contract_amount)}</td></tr>`).join('')}</tbody>
     </table></section>`;
   }
@@ -644,7 +645,7 @@ function projectFields(record = {}, creating = false) {
   const barangay = field(`Barangay${optionalLabel}`, 'barangay', record.barangay, 'maxlength="200"');
   const municipality = field(`Municipality${optionalLabel}`, 'municipality', record.municipality, 'maxlength="200"');
   const reference = field('Project reference', 'reference', record.reference, `maxlength="200" ${required}`);
-  return `${(creating ? [name, barangay, municipality, reference] : [reference, name, barangay, municipality]).join('')}
+  return `${reference}${name}${barangay}${municipality}
     ${contractorPicker(record, creating)}
     ${field('Contract amount (₱)', 'contract_amount', record.contract_amount, `${pesoAmountAttributes} ${required}`)}`;
 }
@@ -669,22 +670,60 @@ function displayNewProject() {
 }
 
 function projectLocation({ barangay, municipality } = {}) {
-  const location = [barangay, municipality].filter(Boolean).join(', ');
-  return location ? `<p class="muted project-location">${escape(location)}</p>` : '';
+  return [barangay, municipality].filter(Boolean).join(', ');
 }
 
-function projectSummary(record) {
+const projectMilestoneLabels = {
+  bac: 'BAC Docs Audited',
+  advance: 'Adv Payment Claimed',
+  progress: '1st Billing Audited',
+  final: 'Final Billing Audited',
+  retention: 'Retention Claimed',
+};
+
+function latestProjectMilestoneLabel(transactions) {
+  const latest = transactions.find(({ type, status, voided }) =>
+    !voided && (status === 'Audited' || type === 'advance' || type === 'retention'));
+  return projectMilestoneLabels[latest?.type] ?? null;
+}
+
+function voucherAmounts(voucher, rows) {
+  return `<dl class="voucher-amounts">${rows.map(([key, label]) => {
+    const amount = voucher?.[key];
+    return `<div><dt>${escape(label)}</dt><dd>${amount == null ? '—' : pesoCurrency.format(amount)}</dd></div>`;
+  }).join('')}</dl>`;
+}
+
+function openVoucherDetails(voucher) {
+  dialog.innerHTML = `<h2 id="dialog-title">Voucher details</h2>
+    ${voucherAmounts(voucher, [
+      ['gross', 'Gross Amount'], ['liquidated_damage', 'Liquidated Damages'], ['adjusted_gross', 'Adjusted Gross Amount'],
+      ['recoupment', 'Recoupment of Advance Payment'], ['retention', 'Retention'], ['vat', '5% VAT'], ['ewt', '2% EWT'],
+      ['gravel_sand_taxes', 'Gravel & Sand Taxes'], ['others', 'Others'], ['net_amount', 'Net Amount'],
+    ])}
+    <form method="dialog" class="actions"><button autofocus>Close</button></form>`;
+  dialog.showModal();
+}
+
+function projectSummary(record, {
+  contractAmount = record.contract_amount,
+  badgeLabel = record.project_status,
+  deadlineLabel = 'Revised deadline',
+  showVoucher = false,
+} = {}) {
   const audit = isAuditRole();
+  const voucherVisible = audit && showVoucher;
   const contract = record.contract_details;
   const deadline = contract?.revised_deadline;
-  return `<div class="grid">
+  const location = projectLocation(record);
+  return `<div class="grid${voucherVisible ? ' project-summary-with-voucher' : ''}">
       <div>
-        <p class="project-reference">${record.reference ? `${escape(record.reference)} ` : ''}${badge(record.project_status)}</p>
+        ${record.reference || badgeLabel ? `<p class="project-reference">${escape(record.reference)} ${badgeLabel ? badge(badgeLabel) : ''}</p>` : ''}
         <h1 tabindex="-1">${escape(record.title)}</h1>
-        ${projectLocation(record)}
+        ${location ? `<p class="muted project-location">${escape(location)}</p>` : ''}
         ${audit ? `<div class="project-details">
             <p><strong>${escape(record.contractor ?? 'No contractor recorded')}</strong></p>
-            <p><strong>${record.contract_amount == null ? '—' : pesoCurrency.format(record.contract_amount)}</strong></p>
+            <p><strong>${contractAmount == null ? '—' : pesoCurrency.format(contractAmount)}</strong></p>
           </div>` : ''}
       </div>
       ${audit ? `<dl class="project-schedule">
@@ -692,8 +731,12 @@ function projectSummary(record) {
         <div><dt>NTP receipt</dt><dd>${escape(record.bac_schedule?.ntp_received_date ?? '—')}</dd></div>
         <div><dt>Extensions</dt><dd>${contract.extensions.length}</dd></div>
         <div><dt>Suspensions</dt><dd>${contract.suspensions.length}</dd></div>
-        <div><dt>Revised deadline</dt><dd>${escape(deadline ?? '—')}${deadline && today() > deadline ? ` ${badge('Expired')}` : ''}</dd></div>
+        <div><dt>${escape(deadlineLabel)}</dt><dd>${escape(deadline ?? '—')}${deadline && today() > deadline ? ` ${badge('Expired')}` : ''}</dd></div>
       </dl>` : ''}
+      ${voucherVisible ? `<div class="project-voucher">
+        ${voucherAmounts(record.voucher, [['gross', 'Gross Amount'], ['deductions', 'Deductions'], ['net_amount', 'Net Amount']])}
+        <button type="button" id="voucher-details" aria-haspopup="dialog" aria-controls="action-dialog">See details</button>
+      </div>` : ''}
     </div>`;
 }
 
@@ -784,8 +827,14 @@ function displayProject(record, focusHeading = true) {
     lookups.contractors.sort((a, b) => a.name.localeCompare(b.name));
   }
   const audit = isAuditRole();
+  const contractAmount = record.bac_contract_amount ?? record.contract_amount;
   mount(`${backLink('projects', 'Projects')}<section class="panel record-summary">
-    ${projectSummary(record)}
+    ${projectSummary(record, {
+      contractAmount,
+      badgeLabel: latestProjectMilestoneLabel(record.transactions),
+      deadlineLabel: 'Contract Expiry',
+      showVoucher: true,
+    })}
     ${audit ? `
       <div class="actions summary-actions">
         <button class="icon-button" id="edit-project" type="button" aria-haspopup="dialog" aria-controls="action-dialog">Edit
@@ -797,6 +846,7 @@ function displayProject(record, focusHeading = true) {
     </section>
     ${projectTransactions(record.id, record.transactions, audit)}`, focusHeading);
   screen.querySelector('#edit-project')?.addEventListener('click', () => openProjectEditor(record));
+  screen.querySelector('#voucher-details')?.addEventListener('click', () => openVoucherDetails(record.voucher));
 }
 
 function orderTable(title, rows, columns = [], [orderHeading, orderLabel] = ['Order #', (order) => order.order_number]) {

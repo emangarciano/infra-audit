@@ -34,12 +34,15 @@ const fields = {
   vat: { label: '5% VAT', kind: 'amount' },
   ewt: { label: '2% EWT', kind: 'amount' },
   accounts_payable: { label: 'Accounts Payable', kind: 'amount' },
+  gravel_sand_taxes: { label: 'Gravel & Sand Taxes', kind: 'amount' },
+  other_deductions: { label: 'Others', kind: 'amount' },
   net_amount: { label: 'Net Amount', kind: 'amount' },
 };
 
 const performanceSecurityFields = ['effectivity_date', 'surety_name', 'reference', 'includes_after_completion'];
 const certificateFields = [
-  'gross', 'liquidated_damage', 'adjusted_gross', 'recoupment', 'retention', 'vat', 'ewt', 'accounts_payable', 'net_amount',
+  'gross', 'liquidated_damage', 'adjusted_gross', 'recoupment', 'retention', 'vat', 'ewt',
+  'accounts_payable', 'gravel_sand_taxes', 'other_deductions', 'net_amount',
 ];
 
 const documents = {

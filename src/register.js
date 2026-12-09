@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { certificateOfPaymentLabel, certificateVoucher } from '../public/certificate-of-payment.js';
 import { complianceDescription, complianceReasons } from '../public/checklist-compliance.js';
 import { createAmendment, readContractDetails, readTransactionAmendments } from './amendments.js';
 import { checklistFields, checklistItemDetails, updateDocumentFields } from './bac-fields.js';
@@ -183,6 +184,24 @@ function projectDeadline(receivedDate, duration) {
   return days < 0 ? null : addCalendarDays(receivedDate, days);
 }
 
+async function readProjectVoucher(client, projectId) {
+  const { rows } = await client.query(`
+    SELECT c.document_fields
+    FROM transactions t
+    JOIN audit_events r ON r.transaction_id = t.id AND r.kind = 'register'
+    JOIN checklist_items c ON c.transaction_id = t.id
+    WHERE t.project_id = $1 AND t.type IN ('progress', 'final')
+      AND lower(btrim(c.label)) = lower($2) AND c.state <> 'N/A' AND c.document_fields <> '{}'::jsonb
+      AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.transaction_id = t.id AND e.kind = 'void')
+    ORDER BY r.id DESC, c.id
+  `, [projectId, certificateOfPaymentLabel]);
+  for (const { document_fields } of rows) {
+    const voucher = certificateVoucher(document_fields);
+    if (voucher) return voucher;
+  }
+  return null;
+}
+
 export async function readProject(client, user, projectId, { summaryOnly = false } = {}) {
   const intake = user.role === 'intake';
   const query = intake
@@ -205,11 +224,20 @@ export async function readProject(client, user, projectId, { summaryOnly = false
   const overview = { ...project, project_status };
   if (!summaryOnly) overview.transactions = rows.map((row) => intake ? summary(row) : { ...summary(row), notes: row.notes });
   if (intake) return overview;
-  const bac = rows.reduce((latest, row) =>
-    row.type === 'bac' && !row.voided && (!latest || row.id > latest.id) ? row : latest, null);
-  const documents = bac ? (await checklist(client, bac.id)).filter((item) => !item.custom && item.state !== 'N/A') : [];
-  const contract = documents.find((item) => checklistFields('bac', item).some(({ key }) => key === 'duration'));
-  const ntp = documents.find((item) => item.label.toLowerCase() === 'notice to proceed');
+  const bacIds = rows.filter((row) => row.type === 'bac' && !row.voided).map(({ id }) => id);
+  const latestBacId = bacIds.reduce((latest, id) => Math.max(latest, id), 0);
+  const { rows: documents } = bacIds.length ? await client.query(`
+    SELECT transaction_id, label, document_fields
+    FROM checklist_items
+    WHERE transaction_id = ANY($1::int[]) AND NOT custom AND state <> 'N/A'
+      AND (transaction_id = $2 OR document_fields->>'amount' IS NOT NULL)
+    ORDER BY transaction_id DESC, id
+  `, [bacIds, latestBacId]) : { rows: [] };
+  const contracts = documents.filter((item) => checklistFields('bac', item).some(({ key }) => key === 'duration'));
+  const contract = contracts.find((item) => item.transaction_id === latestBacId);
+  const ntp = documents.find((item) => item.transaction_id === latestBacId && item.label.toLowerCase() === 'notice to proceed');
+  const contractWithAmount = contracts.find((item) => item.document_fields.amount != null);
+  overview.bac_contract_amount = contractWithAmount?.document_fields.amount ?? null;
   const duration = contract?.document_fields.duration ?? null;
   const receivedDate = ntp?.document_fields.received_date ?? null;
   const bac_schedule = {
@@ -219,11 +247,12 @@ export async function readProject(client, user, projectId, { summaryOnly = false
   };
   const contract_details = await readContractDetails(client, project, bac_schedule);
   if (summaryOnly) return { ...overview, bac_schedule, contract_details };
+  const voucher = await readProjectVoucher(client, projectId);
   const history = await client.query(`
     SELECT ${eventColumns} FROM audit_events
     WHERE project_id = $1 AND transaction_id IS NULL ORDER BY id
   `, [projectId]);
-  return { ...overview, bac_schedule, contract_details, history: history.rows };
+  return { ...overview, bac_schedule, contract_details, voucher, history: history.rows };
 }
 
 export async function correctProject(client, user, projectId, body) {

@@ -482,7 +482,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.deepEqual(project.bac_schedule, {
       contract_duration: '90', ntp_received_date: '2026-11-05', deadline: '2027-02-03',
     });
-    const { transactions: _transactions, history: _history, ...projectSummary } = project;
+    const { transactions: _transactions, history: _history, voucher: _voucher, ...projectSummary } = project;
     assert.deepEqual(reloaded.project_summary, projectSummary);
     assert.deepEqual(saved.project_summary, projectSummary);
     const intakeTransaction = await success(path, { cookie: intake });
@@ -767,7 +767,8 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       'Time Elapsed & Work Accomplished': { time_elapsed: '1057.25', slippage: '-1005.75' },
       'Certificate of Payment': {
         gross: '500000.00', liquidated_damage: '50.00', adjusted_gross: '499950.00', recoupment: '5000.00',
-        retention: '49995.00', vat: '22319.20', ewt: '8927.68', accounts_payable: '2500.00', net_amount: '411208.12',
+        retention: '49995.00', vat: '22319.20', ewt: '8927.68', accounts_payable: '2500.00',
+        gravel_sand_taxes: '12.34', other_deductions: '56.78', net_amount: '411139.00',
       },
       'Materials Test Report': { date: '2026-11-01' },
       'Certificate of Material Testing': { date_issued: '2026-11-02' },
@@ -856,6 +857,58 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(migrated.checklist.filter(({ label }) => label === 'Certificate of Payment').length, 1);
     assert.equal(certificate(migrated).state, 'N/A');
     assert.equal(migrated.revision, billing.revision + 1);
+  });
+
+  await t.test('Project voucher uses the latest registered billing with applicable certificate amounts', async () => {
+    const { id } = await success('/projects', post({
+      reference: 'PW-VOUCHER', title: 'Voucher fixture project', contractor: 'Test contractor', contract_amount: '1000',
+    }, auditor), 201);
+    const projectPath = `/projects/${id}`;
+    const voucher = async (cookie = auditor) => (await success(projectPath, { cookie })).voucher;
+    const register = async (type, received_on) => {
+      const billing = await success('/transactions', post({ project_id: id, type, received_on }, auditor), 201);
+      return `/transactions/${billing.id}`;
+    };
+    const saveCertificate = async (path, document_fields, state = 'Checked') => {
+      const billing = await success(path, { cookie: auditor });
+      const certificate = billing.checklist.find(({ label }) => label === 'Certificate of Payment');
+      return success(`${path}/checklist`, patch({
+        revision: billing.revision, items: [{ id: certificate.id, state, document_fields }],
+      }, auditor));
+    };
+
+    assert.equal(await voucher(), null);
+    const progress = await register('progress', '2026-11-08');
+    await saveCertificate(progress, { accounts_payable: '1.01' });
+    assert.equal((await voucher()).others, '1.01');
+    await saveCertificate(progress, {
+      gross: '1000', liquidated_damage: '10', recoupment: '20', retention: '3.33', retention_overridden: true,
+      vat: '0', vat_overridden: true, ewt: '2', ewt_overridden: true, gravel_sand_taxes: '0.03', other_deductions: '0.02',
+    });
+    const progressVoucher = {
+      gross: '1000.00', liquidated_damage: '10.00', adjusted_gross: '990.00', recoupment: '20.00',
+      retention: '3.33', vat: '0.00', ewt: '2.00', gravel_sand_taxes: '0.03', others: '1.03',
+      deductions: '36.39', net_amount: '963.61',
+    };
+    assert.deepEqual(await voucher(supervisor), progressVoucher);
+    assert.equal(await voucher(intake), undefined);
+
+    const final = await register('final', '2026-11-01');
+    assert.deepEqual(await voucher(), progressVoucher);
+    await saveCertificate(final, { net_amount_overridden: true });
+    assert.deepEqual(await voucher(), progressVoucher);
+    const savedFinal = await saveCertificate(final, { recoupment: '0.01', net_amount: '-99999999999999.01' });
+    await saveCertificate(progress, { recoupment: '21' });
+    const newest = await register('progress', '2026-11-09');
+    await saveCertificate(newest, { gross: '50' }, 'N/A');
+    assert.deepEqual(await voucher(), {
+      gross: null, liquidated_damage: null, adjusted_gross: null, recoupment: '0.01',
+      retention: null, vat: null, ewt: null, gravel_sand_taxes: null, others: null,
+      deductions: '0.01', net_amount: '-99999999999999.01',
+    });
+
+    await success(`${final}/actions/void`, post({ revision: savedFinal.revision, remarks: 'Duplicate final billing' }, auditor));
+    assert.deepEqual(await voucher(), { ...progressVoucher, recoupment: '21.00', deductions: '37.39', net_amount: '962.61' });
   });
 
   await t.test('The Progress Billing upgrade adds a single Amendments row to older checklists', async () => {
