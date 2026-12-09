@@ -673,14 +673,32 @@ function projectLocation({ barangay, municipality } = {}) {
   return [barangay, municipality].filter(Boolean).join(', ');
 }
 
-function projectSummary(record, contractAmount = record.contract_amount) {
+const projectMilestones = {
+  bac: 'BAC Docs Audited',
+  advance: 'Adv Payment Claimed',
+  progress: '1st Billing Audited',
+  final: 'Final Billing Audited',
+  retention: 'Retention Claimed',
+};
+
+function latestProjectMilestone(transactions) {
+  const latest = transactions.find(({ type, status, voided }) =>
+    !voided && (status === 'Audited' || type === 'advance' || type === 'retention'));
+  return projectMilestones[latest?.type] ?? null;
+}
+
+function projectSummary(record, {
+  contractAmount = record.contract_amount,
+  badgeLabel = record.project_status,
+  deadlineLabel = 'Revised deadline',
+} = {}) {
   const audit = isAuditRole();
   const contract = record.contract_details;
   const deadline = contract?.revised_deadline;
   const location = projectLocation(record);
   return `<div class="grid">
       <div>
-        <p class="project-reference">${record.reference ? `${escape(record.reference)} ` : ''}${badge(record.project_status)}</p>
+        ${record.reference || badgeLabel ? `<p class="project-reference">${escape(record.reference)} ${badgeLabel ? badge(badgeLabel) : ''}</p>` : ''}
         <h1 tabindex="-1">${escape(record.title)}</h1>
         ${location ? `<p class="muted project-location">${escape(location)}</p>` : ''}
         ${audit ? `<div class="project-details">
@@ -693,7 +711,7 @@ function projectSummary(record, contractAmount = record.contract_amount) {
         <div><dt>NTP receipt</dt><dd>${escape(record.bac_schedule?.ntp_received_date ?? '—')}</dd></div>
         <div><dt>Extensions</dt><dd>${contract.extensions.length}</dd></div>
         <div><dt>Suspensions</dt><dd>${contract.suspensions.length}</dd></div>
-        <div><dt>Revised deadline</dt><dd>${escape(deadline ?? '—')}${deadline && today() > deadline ? ` ${badge('Expired')}` : ''}</dd></div>
+        <div><dt>${escape(deadlineLabel)}</dt><dd>${escape(deadline ?? '—')}${deadline && today() > deadline ? ` ${badge('Expired')}` : ''}</dd></div>
       </dl>` : ''}
     </div>`;
 }
@@ -787,7 +805,11 @@ function displayProject(record, focusHeading = true) {
   const audit = isAuditRole();
   const contractAmount = record.bac_contract_amount ?? record.contract_amount;
   mount(`${backLink('projects', 'Projects')}<section class="panel record-summary">
-    ${projectSummary(record, contractAmount)}
+    ${projectSummary(record, {
+      contractAmount,
+      badgeLabel: latestProjectMilestone(record.transactions),
+      deadlineLabel: 'Contract Expiry',
+    })}
     ${audit ? `
       <div class="actions summary-actions">
         <button class="icon-button" id="edit-project" type="button" aria-haspopup="dialog" aria-controls="action-dialog">Edit
