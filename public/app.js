@@ -673,7 +673,7 @@ function projectLocation({ barangay, municipality } = {}) {
   return [barangay, municipality].filter(Boolean).join(', ');
 }
 
-const projectMilestones = {
+const projectMilestoneLabels = {
   bac: 'BAC Docs Audited',
   advance: 'Adv Payment Claimed',
   progress: '1st Billing Audited',
@@ -681,10 +681,10 @@ const projectMilestones = {
   retention: 'Retention Claimed',
 };
 
-function latestProjectMilestone(transactions) {
+function latestProjectMilestoneLabel(transactions) {
   const latest = transactions.find(({ type, status, voided }) =>
     !voided && (status === 'Audited' || type === 'advance' || type === 'retention'));
-  return projectMilestones[latest?.type] ?? null;
+  return projectMilestoneLabels[latest?.type] ?? null;
 }
 
 function projectSummary(record, {
@@ -807,7 +807,7 @@ function displayProject(record, focusHeading = true) {
   mount(`${backLink('projects', 'Projects')}<section class="panel record-summary">
     ${projectSummary(record, {
       contractAmount,
-      badgeLabel: latestProjectMilestone(record.transactions),
+      badgeLabel: latestProjectMilestoneLabel(record.transactions),
       deadlineLabel: 'Contract Expiry',
     })}
     ${audit ? `
