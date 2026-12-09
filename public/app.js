@@ -673,7 +673,7 @@ function projectLocation({ barangay, municipality } = {}) {
   return [barangay, municipality].filter(Boolean).join(', ');
 }
 
-function projectSummary(record) {
+function projectSummary(record, contractAmount = record.contract_amount) {
   const audit = isAuditRole();
   const contract = record.contract_details;
   const deadline = contract?.revised_deadline;
@@ -685,7 +685,7 @@ function projectSummary(record) {
         ${location ? `<p class="muted project-location">${escape(location)}</p>` : ''}
         ${audit ? `<div class="project-details">
             <p><strong>${escape(record.contractor ?? 'No contractor recorded')}</strong></p>
-            <p><strong>${record.contract_amount == null ? '—' : pesoCurrency.format(record.contract_amount)}</strong></p>
+            <p><strong>${contractAmount == null ? '—' : pesoCurrency.format(contractAmount)}</strong></p>
           </div>` : ''}
       </div>
       ${audit ? `<dl class="project-schedule">
@@ -785,8 +785,9 @@ function displayProject(record, focusHeading = true) {
     lookups.contractors.sort((a, b) => a.name.localeCompare(b.name));
   }
   const audit = isAuditRole();
+  const contractAmount = record.bac_contract_amount ?? record.contract_amount;
   mount(`${backLink('projects', 'Projects')}<section class="panel record-summary">
-    ${projectSummary({ ...record, contract_amount: record.bac_contract_amount ?? record.contract_amount })}
+    ${projectSummary(record, contractAmount)}
     ${audit ? `
       <div class="actions summary-actions">
         <button class="icon-button" id="edit-project" type="button" aria-haspopup="dialog" aria-controls="action-dialog">Edit

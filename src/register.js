@@ -205,12 +205,20 @@ export async function readProject(client, user, projectId, { summaryOnly = false
   const overview = { ...project, project_status };
   if (!summaryOnly) overview.transactions = rows.map((row) => intake ? summary(row) : { ...summary(row), notes: row.notes });
   if (intake) return overview;
-  const bac = rows.reduce((latest, row) =>
-    row.type === 'bac' && !row.voided && (!latest || row.id > latest.id) ? row : latest, null);
-  const documents = bac ? (await checklist(client, bac.id)).filter((item) => !item.custom && item.state !== 'N/A') : [];
-  const contract = documents.find((item) => checklistFields('bac', item).some(({ key }) => key === 'duration'));
-  const ntp = documents.find((item) => item.label.toLowerCase() === 'notice to proceed');
-  overview.bac_contract_amount = contract?.document_fields.amount ?? null;
+  const bacIds = rows.filter((row) => row.type === 'bac' && !row.voided).map(({ id }) => id);
+  const latestBacId = bacIds.reduce((latest, id) => Math.max(latest, id), 0);
+  const { rows: documents } = bacIds.length ? await client.query(`
+    SELECT transaction_id, label, document_fields
+    FROM checklist_items
+    WHERE transaction_id = ANY($1::int[]) AND NOT custom AND state <> 'N/A'
+      AND (transaction_id = $2 OR document_fields->>'amount' IS NOT NULL)
+    ORDER BY transaction_id DESC, id
+  `, [bacIds, latestBacId]) : { rows: [] };
+  const contracts = documents.filter((item) => checklistFields('bac', item).some(({ key }) => key === 'duration'));
+  const contract = contracts.find((item) => item.transaction_id === latestBacId);
+  const ntp = documents.find((item) => item.transaction_id === latestBacId && item.label.toLowerCase() === 'notice to proceed');
+  const contractWithAmount = contracts.find((item) => item.document_fields.amount != null);
+  overview.bac_contract_amount = contractWithAmount?.document_fields.amount ?? null;
   const duration = contract?.document_fields.duration ?? null;
   const receivedDate = ntp?.document_fields.received_date ?? null;
   const bac_schedule = {
