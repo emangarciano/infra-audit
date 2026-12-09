@@ -376,7 +376,7 @@ function bindProjectBrowser(container, projects, chooseProject) {
     return `<section class="table-panel project-table${tableClass}" aria-label="Project results" tabindex="0"><table>
       <thead><tr>${chooseProject
         ? '<th scope="col">Project name</th><th scope="col">Project reference</th><th scope="col">Contractor</th>'
-        : '<th scope="col">Ref</th><th scope="col">Name</th><th scope="col" class="project-amount">Amount</th>'}</tr></thead>
+        : '<th scope="col">Ref</th><th scope="col">Name</th><th scope="col">Location</th><th scope="col" class="project-amount">Amount</th>'}</tr></thead>
       <tbody>${rows.map((project, index) => chooseProject
         ? `<tr><td><button class="link project-choice" type="button" data-project-choice="${index}"
           aria-label="${escape(projectLabel(project.title, project.reference))}, ${escape(project.contractor?.trim() || missingContractor)}">${escape(project.title)}</button></td>
@@ -385,6 +385,7 @@ function bindProjectBrowser(container, projects, chooseProject) {
           <td>${contractorTable
             ? `${escape(project.title)}<a class="project-row-link" href="#project/${project.id}" aria-label="Open ${escape(project.title)}"></a>`
             : `<a class="project-link" href="#project/${project.id}">${escape(project.title)}</a>`}</td>
+          <td>${escape(projectLocation(project) || '—')}</td>
           <td class="project-amount">${project.contract_amount == null ? '—' : pesoCurrency.format(project.contract_amount)}</td></tr>`).join('')}</tbody>
     </table></section>`;
   }
@@ -644,7 +645,7 @@ function projectFields(record = {}, creating = false) {
   const barangay = field(`Barangay${optionalLabel}`, 'barangay', record.barangay, 'maxlength="200"');
   const municipality = field(`Municipality${optionalLabel}`, 'municipality', record.municipality, 'maxlength="200"');
   const reference = field('Project reference', 'reference', record.reference, `maxlength="200" ${required}`);
-  return `${(creating ? [name, barangay, municipality, reference] : [reference, name, barangay, municipality]).join('')}
+  return `${reference}${name}${barangay}${municipality}
     ${contractorPicker(record, creating)}
     ${field('Contract amount (₱)', 'contract_amount', record.contract_amount, `${pesoAmountAttributes} ${required}`)}`;
 }
@@ -669,19 +670,19 @@ function displayNewProject() {
 }
 
 function projectLocation({ barangay, municipality } = {}) {
-  const location = [barangay, municipality].filter(Boolean).join(', ');
-  return location ? `<p class="muted project-location">${escape(location)}</p>` : '';
+  return [barangay, municipality].filter(Boolean).join(', ');
 }
 
 function projectSummary(record) {
   const audit = isAuditRole();
   const contract = record.contract_details;
   const deadline = contract?.revised_deadline;
+  const location = projectLocation(record);
   return `<div class="grid">
       <div>
         <p class="project-reference">${record.reference ? `${escape(record.reference)} ` : ''}${badge(record.project_status)}</p>
         <h1 tabindex="-1">${escape(record.title)}</h1>
-        ${projectLocation(record)}
+        ${location ? `<p class="muted project-location">${escape(location)}</p>` : ''}
         ${audit ? `<div class="project-details">
             <p><strong>${escape(record.contractor ?? 'No contractor recorded')}</strong></p>
             <p><strong>${record.contract_amount == null ? '—' : pesoCurrency.format(record.contract_amount)}</strong></p>
@@ -785,7 +786,7 @@ function displayProject(record, focusHeading = true) {
   }
   const audit = isAuditRole();
   mount(`${backLink('projects', 'Projects')}<section class="panel record-summary">
-    ${projectSummary(record)}
+    ${projectSummary({ ...record, contract_amount: record.bac_contract_amount ?? record.contract_amount })}
     ${audit ? `
       <div class="actions summary-actions">
         <button class="icon-button" id="edit-project" type="button" aria-haspopup="dialog" aria-controls="action-dialog">Edit

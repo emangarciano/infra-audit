@@ -210,6 +210,7 @@ export async function readProject(client, user, projectId, { summaryOnly = false
   const documents = bac ? (await checklist(client, bac.id)).filter((item) => !item.custom && item.state !== 'N/A') : [];
   const contract = documents.find((item) => checklistFields('bac', item).some(({ key }) => key === 'duration'));
   const ntp = documents.find((item) => item.label.toLowerCase() === 'notice to proceed');
+  overview.bac_contract_amount = contract?.document_fields.amount ?? null;
   const duration = contract?.document_fields.duration ?? null;
   const receivedDate = ntp?.document_fields.received_date ?? null;
   const bac_schedule = {
