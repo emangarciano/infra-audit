@@ -687,16 +687,36 @@ function latestProjectMilestoneLabel(transactions) {
   return projectMilestoneLabels[latest?.type] ?? null;
 }
 
+function voucherAmounts(voucher, rows) {
+  return `<dl class="voucher-amounts">${rows.map(([key, label]) => {
+    const amount = voucher?.[key];
+    return `<div><dt>${label}</dt><dd>${amount == null ? '—' : pesoCurrency.format(amount)}</dd></div>`;
+  }).join('')}</dl>`;
+}
+
+function openVoucherDetails(voucher) {
+  dialog.innerHTML = `<h2 id="dialog-title">Voucher details</h2>
+    ${voucherAmounts(voucher, [
+      ['gross', 'Gross Amount'], ['liquidated_damage', 'Liquidated Damages'], ['adjusted_gross', 'Adjusted Gross Amount'],
+      ['recoupment', 'Recoupment of Advance Payment'], ['retention', 'Retention'], ['vat', '5% VAT'], ['ewt', '2% EWT'],
+      ['gravel_sand_taxes', 'Gravel &amp; Sand Taxes'], ['others', 'Others'], ['net_amount', 'Net Amount'],
+    ])}
+    <form method="dialog" class="actions"><button autofocus>Close</button></form>`;
+  dialog.showModal();
+}
+
 function projectSummary(record, {
   contractAmount = record.contract_amount,
   badgeLabel = record.project_status,
   deadlineLabel = 'Revised deadline',
+  showVoucher = false,
 } = {}) {
   const audit = isAuditRole();
+  const voucherVisible = audit && showVoucher;
   const contract = record.contract_details;
   const deadline = contract?.revised_deadline;
   const location = projectLocation(record);
-  return `<div class="grid">
+  return `<div class="grid${voucherVisible ? ' project-summary-with-voucher' : ''}">
       <div>
         ${record.reference || badgeLabel ? `<p class="project-reference">${escape(record.reference)} ${badgeLabel ? badge(badgeLabel) : ''}</p>` : ''}
         <h1 tabindex="-1">${escape(record.title)}</h1>
@@ -713,6 +733,10 @@ function projectSummary(record, {
         <div><dt>Suspensions</dt><dd>${contract.suspensions.length}</dd></div>
         <div><dt>${escape(deadlineLabel)}</dt><dd>${escape(deadline ?? '—')}${deadline && today() > deadline ? ` ${badge('Expired')}` : ''}</dd></div>
       </dl>` : ''}
+      ${voucherVisible ? `<div class="project-voucher">
+        ${voucherAmounts(record.voucher, [['gross', 'Gross Amount'], ['deductions', 'Deductions'], ['net_amount', 'Net Amount']])}
+        <button type="button" id="voucher-details" aria-haspopup="dialog" aria-controls="action-dialog">See details</button>
+      </div>` : ''}
     </div>`;
 }
 
@@ -809,6 +833,7 @@ function displayProject(record, focusHeading = true) {
       contractAmount,
       badgeLabel: latestProjectMilestoneLabel(record.transactions),
       deadlineLabel: 'Contract Expiry',
+      showVoucher: true,
     })}
     ${audit ? `
       <div class="actions summary-actions">
@@ -821,6 +846,7 @@ function displayProject(record, focusHeading = true) {
     </section>
     ${projectTransactions(record.id, record.transactions, audit)}`, focusHeading);
   screen.querySelector('#edit-project')?.addEventListener('click', () => openProjectEditor(record));
+  screen.querySelector('#voucher-details')?.addEventListener('click', () => openVoucherDetails(record.voucher));
 }
 
 function orderTable(title, rows, columns = [], [orderHeading, orderLabel] = ['Order #', (order) => order.order_number]) {

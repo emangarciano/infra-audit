@@ -4,6 +4,10 @@ export const certificateOverrideKey = (key) => `${key}_overridden`;
 export const certificateOverrideAmountOptions = (key) => ({ signed: true, maxWholeDigits: key === 'net_amount' ? 14 : 13 });
 
 const centavos = (amount) => amount ? BigInt(amount.replace('.', '')) : 0n;
+const deductionFields = [
+  'liquidated_damage', 'recoupment', 'retention', 'vat', 'ewt', 'accounts_payable', 'gravel_sand_taxes', 'other_deductions',
+];
+const totalDeductions = (fields) => deductionFields.reduce((total, key) => total + centavos(fields[key]), 0n);
 
 function formatAmount(value) {
   const sign = value < 0n ? '-' : '';
@@ -29,8 +33,7 @@ export function certificateAmounts(fields) {
   const retention = effective('retention', adjusted_gross && formatAmount(roundCentavos(adjustedGross, 10n)));
   const vat = effective('vat', adjusted_gross && formatAmount(roundCentavos(adjustedGross * 5n, 112n)));
   const ewt = effective('ewt', adjusted_gross && formatAmount(roundCentavos(adjustedGross * 2n, 112n)));
-  const net = centavos(fields.gross) - centavos(fields.liquidated_damage) - centavos(fields.recoupment)
-    - centavos(retention) - centavos(vat) - centavos(ewt) - centavos(fields.accounts_payable);
+  const net = centavos(fields.gross) - totalDeductions({ ...fields, retention, vat, ewt });
   const net_amount = effective('net_amount', fields.gross ? formatAmount(net) : null);
   return { adjusted_gross, retention, vat, ewt, net_amount };
 }
@@ -57,4 +60,17 @@ export function readCertificateFields(fields) {
     }
   }
   return applyCertificateAmounts(updated);
+}
+
+export function certificateVoucher(fields) {
+  const amounts = readCertificateFields(fields);
+  const voucher = Object.fromEntries([
+    'gross', 'liquidated_damage', 'adjusted_gross', 'recoupment', 'retention', 'vat', 'ewt', 'gravel_sand_taxes', 'net_amount',
+  ].map((key) => [key, amounts[key] || null]));
+  const { accounts_payable, other_deductions } = amounts;
+  voucher.others = accounts_payable || other_deductions
+    ? formatAmount(centavos(accounts_payable) + centavos(other_deductions)) : null;
+  if (!Object.values(voucher).some(Boolean)) return null;
+  voucher.deductions = deductionFields.some((key) => amounts[key]) ? formatAmount(totalDeductions(amounts)) : null;
+  return voucher;
 }

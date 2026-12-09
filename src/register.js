@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { certificateOfPaymentLabel, certificateVoucher } from '../public/certificate-of-payment.js';
 import { complianceDescription, complianceReasons } from '../public/checklist-compliance.js';
 import { createAmendment, readContractDetails, readTransactionAmendments } from './amendments.js';
 import { checklistFields, checklistItemDetails, updateDocumentFields } from './bac-fields.js';
@@ -183,6 +184,24 @@ function projectDeadline(receivedDate, duration) {
   return days < 0 ? null : addCalendarDays(receivedDate, days);
 }
 
+async function readProjectVoucher(client, projectId) {
+  const { rows } = await client.query(`
+    SELECT c.document_fields
+    FROM transactions t
+    JOIN audit_events r ON r.transaction_id = t.id AND r.kind = 'register'
+    JOIN checklist_items c ON c.transaction_id = t.id
+    WHERE t.project_id = $1 AND t.type IN ('progress', 'final')
+      AND lower(btrim(c.label)) = lower($2) AND c.state <> 'N/A' AND c.document_fields <> '{}'::jsonb
+      AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.transaction_id = t.id AND e.kind = 'void')
+    ORDER BY r.id DESC, c.id
+  `, [projectId, certificateOfPaymentLabel]);
+  for (const { document_fields } of rows) {
+    const voucher = certificateVoucher(document_fields);
+    if (voucher) return voucher;
+  }
+  return null;
+}
+
 export async function readProject(client, user, projectId, { summaryOnly = false } = {}) {
   const intake = user.role === 'intake';
   const query = intake
@@ -228,11 +247,12 @@ export async function readProject(client, user, projectId, { summaryOnly = false
   };
   const contract_details = await readContractDetails(client, project, bac_schedule);
   if (summaryOnly) return { ...overview, bac_schedule, contract_details };
+  const voucher = await readProjectVoucher(client, projectId);
   const history = await client.query(`
     SELECT ${eventColumns} FROM audit_events
     WHERE project_id = $1 AND transaction_id IS NULL ORDER BY id
   `, [projectId]);
-  return { ...overview, bac_schedule, contract_details, history: history.rows };
+  return { ...overview, bac_schedule, contract_details, voucher, history: history.rows };
 }
 
 export async function correctProject(client, user, projectId, body) {
