@@ -33,6 +33,6 @@
   "vars": {
     "PACCO_ORIGIN": "https://infra-audit.garciano-eman.workers.dev",
     "PACCO_ACCESS_ISSUER": "https://small-snowflake-080c.cloudflareaccess.com",
-    "PACCO_ACCESS_AUDIENCE": "d1e357c550386de669154bc2bc18509a42397df5ef36b88c133c94f031f2f048"
+    "PACCO_ACCESS_AUDIENCE": "92850550f950b8cf81e8a82c7e88c57a0b3f21324e93b7b9e69c6a4ad2f4d915"
   }
 }
