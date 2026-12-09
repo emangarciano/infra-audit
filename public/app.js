@@ -690,7 +690,7 @@ function latestProjectMilestoneLabel(transactions) {
 function voucherAmounts(voucher, rows) {
   return `<dl class="voucher-amounts">${rows.map(([key, label]) => {
     const amount = voucher?.[key];
-    return `<div><dt>${label}</dt><dd>${amount == null ? '—' : pesoCurrency.format(amount)}</dd></div>`;
+    return `<div><dt>${escape(label)}</dt><dd>${amount == null ? '—' : pesoCurrency.format(amount)}</dd></div>`;
   }).join('')}</dl>`;
 }
 
@@ -699,7 +699,7 @@ function openVoucherDetails(voucher) {
     ${voucherAmounts(voucher, [
       ['gross', 'Gross Amount'], ['liquidated_damage', 'Liquidated Damages'], ['adjusted_gross', 'Adjusted Gross Amount'],
       ['recoupment', 'Recoupment of Advance Payment'], ['retention', 'Retention'], ['vat', '5% VAT'], ['ewt', '2% EWT'],
-      ['gravel_sand_taxes', 'Gravel &amp; Sand Taxes'], ['others', 'Others'], ['net_amount', 'Net Amount'],
+      ['gravel_sand_taxes', 'Gravel & Sand Taxes'], ['others', 'Others'], ['net_amount', 'Net Amount'],
     ])}
     <form method="dialog" class="actions"><button autofocus>Close</button></form>`;
   dialog.showModal();

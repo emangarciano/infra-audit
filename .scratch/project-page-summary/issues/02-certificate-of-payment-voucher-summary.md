@@ -13,4 +13,4 @@ Status: resolved
 
 The Project page shows the voucher summary and a dismissible breakdown for auditors and supervisors. The voucher uses the latest registered eligible certificate and totals the recorded deductions in centavos. The existing checklist supports the two additional deductions and the voucher combines Accounts Payable with Others.
 
-All 29 tests passed against PostgreSQL. The voucher test covers registration order, blank and inapplicable certificates, voids, financial roles, overrides, and cents.
+All 29 tests passed against PostgreSQL. The voucher test covers registration order, blank and inapplicable certificates, voids, financial roles, overrides, and cents. Chromium checks covered the desktop and narrow layouts, all ten detail rows, and keyboard dismissal with focus returning to See details.
