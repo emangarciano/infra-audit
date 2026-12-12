@@ -147,7 +147,7 @@ button:disabled { cursor: wait; opacity: .65; }
 .table-panel:focus-visible { outline-offset: -3px; }
 [data-project-browser] > label { max-width: 32rem; }
 .project-list-scroll {
-  flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable;
+  flex: 1; min-height: 2rem; overflow: auto; scrollbar-gutter: stable;
   scrollbar-color: #56776f #e8f0ed;
   border: 1px solid var(--line); border-radius: var(--radius);
 }
@@ -163,8 +163,12 @@ body:has(#screen > .projects-browser) .masthead { flex-shrink: 0; }
 .projects-browser {
   display: flex; flex-direction: column; flex: 1; min-height: 0;
 }
-.workspace:has(#screen > .projects-browser) { min-height: 12rem; }
 .projects-browser { margin-bottom: 0; row-gap: .25rem; }
+@media (max-height: 18rem) {
+  .workspace:has(#screen > .projects-browser) { padding-block: .25rem; }
+  .projects-heading { margin-bottom: .25rem; padding-bottom: .25rem; }
+  .projects-browser { padding-block: .125rem; }
+}
 .projects-browser :is(.contractor-list, .project-table) {
   max-height: none; overflow: visible; border: 0;
 }
