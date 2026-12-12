@@ -43,6 +43,7 @@ let user;
 let lookups;
 let navigationVersion = 0;
 let noticeTimer;
+let projectListObserver;
 let checklistNameObserver;
 let checklistAutosaveTimer;
 const checklistAutosaveInterval = 60 * 1000;
@@ -209,6 +210,7 @@ function badge(status, voided = false) {
 function mount(markup, focus = true) {
   clearInterval(checklistAutosaveTimer);
   checklistNameObserver?.disconnect();
+  projectListObserver?.disconnect();
   screen.innerHTML = markup;
   if (focus) screen.querySelector('h1')?.focus();
 }
@@ -336,13 +338,15 @@ function projectLabel(name, reference) {
 }
 
 function projectBrowser(inPicker = false) {
-  return `<section class="panel stack" aria-label="Project register" data-project-browser>
+  const results = '<div data-project-results aria-live="polite"></div>';
+  return `<section class="panel stack${inPicker ? '' : ' projects-browser'}" aria-label="Project register" data-project-browser>
     ${inPicker ? field('Search projects', 'project_search', '', 'placeholder="Name, project reference or obligation request"', 'search')
       : `<div class="project-browser-toolbar">
         <label class="project-search">Search: <input name="project_search" type="search" placeholder="Project name, project reference, obligation request number"></label>
         <a class="back" href="#projects" aria-label="Back to contractors" data-contractors hidden><span aria-hidden="true">←</span> Back</a>
       </div>`}
-    <div data-project-results aria-live="polite"></div>
+    ${inPicker ? results : `<p id="project-list-hint" class="project-list-hint muted">Scroll for more rows</p>
+      <div class="project-list-scroll" role="region" aria-label="Project list" tabindex="0">${results}</div>`}
   </section>`;
 }
 
@@ -351,6 +355,18 @@ function bindProjectBrowser(container, projects, chooseProject) {
   const searchLabel = input.closest('label');
   const back = container.querySelector('[data-contractors]');
   const results = container.querySelector('[data-project-results]');
+  const scrollRegion = container.querySelector('.project-list-scroll');
+  if (scrollRegion) {
+    const hint = container.querySelector('.project-list-hint');
+    projectListObserver = new ResizeObserver(() => {
+      const overflows = scrollRegion.scrollHeight > scrollRegion.clientHeight;
+      hint.classList.toggle('is-visible', overflows);
+      if (overflows) scrollRegion.setAttribute('aria-describedby', hint.id);
+      else scrollRegion.removeAttribute('aria-describedby');
+    });
+    projectListObserver.observe(scrollRegion);
+    projectListObserver.observe(results);
+  }
   const missingContractor = 'No contractor recorded';
   const grouped = new Map();
   for (const project of projects) {
@@ -373,7 +389,7 @@ function bindProjectBrowser(container, projects, chooseProject) {
     displayedProjects = rows;
     const contractorTable = browsingContractor && !chooseProject;
     const tableClass = contractorTable ? ' contractor-project-table' : '';
-    return `<section class="table-panel project-table${tableClass}" aria-label="Project results" tabindex="0"><table>
+    return `<section class="table-panel project-table${tableClass}" aria-label="Project results"${chooseProject ? ' tabindex="0"' : ''}><table>
       <thead><tr>${chooseProject
         ? '<th scope="col">Project name</th><th scope="col">Project reference</th><th scope="col">Contractor</th>'
         : '<th scope="col">Ref</th><th scope="col">Name</th><th scope="col">Location</th><th scope="col" class="project-amount">Amount</th>'}</tr></thead>
@@ -391,6 +407,7 @@ function bindProjectBrowser(container, projects, chooseProject) {
   }
 
   function browse() {
+    if (scrollRegion) scrollRegion.scrollTop = 0;
     const browsingContractor = selectedContractor !== undefined;
     if (back) {
       searchLabel.hidden = browsingContractor;
@@ -438,6 +455,7 @@ function bindProjectBrowser(container, projects, chooseProject) {
       browse();
       return;
     }
+    if (scrollRegion) scrollRegion.scrollTop = 0;
     results.innerHTML = '<p class="empty">Searching projects…</p>';
     timer = setTimeout(async () => {
       const isCurrent = () => version === searchVersion && routeVersion === navigationVersion && container.isConnected;
