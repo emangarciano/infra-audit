@@ -238,6 +238,33 @@ SELECT t.project_id, i.transaction_id, 'checklist', 'Database migration',
        )))
 FROM added_items i JOIN revised_transactions t ON t.id = i.transaction_id;
 
+WITH letter_requests AS (
+    SELECT i.id, i.transaction_id, t.type,
+        row_number() OVER (PARTITION BY i.transaction_id ORDER BY i.custom, i.id) AS position
+    FROM checklist_items i JOIN transactions t ON t.id = i.transaction_id
+    WHERE lower(btrim(i.label)) = 'letter request' AND NOT EXISTS (
+        SELECT 1 FROM audit_events e WHERE e.transaction_id = t.id AND e.kind = 'void'
+    )
+), retired_items AS (
+    SELECT id, transaction_id FROM letter_requests WHERE type = 'bac' OR position > 1
+), revised_transactions AS (
+    UPDATE transactions SET revision = revision + 1
+    WHERE id IN (SELECT transaction_id FROM retired_items)
+    RETURNING id, project_id
+), removed_items AS (
+    DELETE FROM checklist_items i USING retired_items r, revised_transactions t
+    WHERE i.id = r.id AND t.id = r.transaction_id
+    RETURNING t.project_id, i.*
+)
+INSERT INTO audit_events (project_id, transaction_id, kind, actor_name, actual_on, details)
+SELECT project_id, transaction_id, 'checklist', 'Database migration',
+       (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila')::date,
+       jsonb_build_object('checklist_removals', jsonb_agg(jsonb_build_object(
+           'before', to_jsonb(removed_items) - 'project_id' - 'transaction_id', 'after', NULL
+       ) ORDER BY id))
+FROM removed_items
+GROUP BY project_id, transaction_id;
+
 WITH revised_transactions AS (
     UPDATE transactions t SET revision = revision + 1
     WHERE type <> 'bac' AND NOT EXISTS (

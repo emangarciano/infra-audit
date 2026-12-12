@@ -8,7 +8,7 @@ import {
   addCalendarDays, amount, amountForCopy, auditRoles, checklistStates, date, id, movementKinds,
   oneOf, requireRevision, statusNames, text, today, types,
 } from './domain.js';
-import { groupBacChecklist, renderSlip } from './references.js';
+import { groupBacChecklist, isLetterRequest, renderSlip } from './references.js';
 
 const txColumns = `
   t.id, t.project_id, p.title AS project, p.reference AS project_reference, t.type, t.reference,
@@ -450,7 +450,8 @@ export async function correctTransaction(client, user, transactionId, body) {
 
 export async function saveChecklist(client, user, transactionId, body) {
   const record = await openForChange(client, transactionId, body.revision);
-  const stored = new Map((await checklist(client, transactionId)).map((item) => [item.id, item]));
+  const currentItems = await checklist(client, transactionId);
+  const stored = new Map(currentItems.map((item) => [item.id, item]));
   const items = body.items ?? [];
   if (!Array.isArray(items)) throw new RequestError(400, 'Checklist items must be a list.');
   const changes = [];
@@ -483,6 +484,12 @@ export async function saveChecklist(client, user, transactionId, body) {
     }
   }
   const label = text(body.new_label, 'Requirement label', 240);
+  if (label && isLetterRequest(label)) {
+    if (record.type === 'bac') throw new RequestError(400, 'Letter Request applies to payment and billing transactions.');
+    if (currentItems.some((item) => isLetterRequest(item.label))) {
+      throw new RequestError(400, 'Letter Request is already on this checklist.');
+    }
+  }
   if (label) {
     const saved = await client.query(`
       INSERT INTO checklist_items (transaction_id, label, custom) VALUES ($1, $2, true)

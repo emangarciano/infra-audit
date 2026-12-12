@@ -44,7 +44,7 @@ Checklist selections and confirmed details are kept in a browser draft for the s
 
 When upgrading, stop the running app, run `npm run migrate`, then start the updated app. The migration removes the retired **Other Appropriate Licenses and Permits required by law and stated in the PBD** requirement from existing standard BAC checklists. It records the removal in the transaction’s audit history and preserves previously issued suspension slips.
 
-New retention claims default to **Contractor's request**, **Certificate of Final Acceptance**, and **Warranty Bond**. Enter the certificate's issuance date and the bond's effectivity date, surety name, amount covered, and reference number in **Add details**.
+New retention claims default to **Contractor's request**, **Certificate of Final Acceptance**, **Warranty Bond**, and **Letter Request**. Enter the certificate's issuance date and the bond's effectivity date, surety name, amount covered, and reference number in **Add details**.
 
 New advance payment transactions default to **COA Received Contract**, **Billboard Photo**, **Letter Request**, and **Advance Payment Bond**. The bond has the same optional **Add details** fields as Performance Security.
 
@@ -58,7 +58,7 @@ The database migration adds an **Amendments** row marked **N/A** to existing Pro
 
 Final Billing includes **Certificate of Payment**. Development fixtures also use visibly labeled sample items. The database migration adds the certificate as **N/A** to existing Progress and Final Billing checklists that lack it and have not been voided. Auditors can add requirements manually when no checklist is configured. Use the default suspension slip for development before the approved layout is configured.
 
-Set `PACCO_CHECKLIST_FILE` to a local JSON file that maps transaction types to arrays of approved requirement labels. The keys are `bac`, `advance`, `progress`, `final`, and `retention`. Configured lists take precedence over the supplied BAC CSV and the payment, billing, and retention defaults. The app excludes the retired BAC requirement from configured lists as well. Validate the checklist against PACCO's approved reference before the official pilot.
+Set `PACCO_CHECKLIST_FILE` to a local JSON file that maps transaction types to arrays of approved requirement labels. The keys are `bac`, `advance`, `progress`, `final`, and `retention`. Configured lists replace the supplied BAC CSV and the payment, billing, and retention defaults before the app applies required checklist rules. All payment and billing transactions include one **Letter Request** with an optional **Date Received** field in **Add details**. BAC checklists omit Letter Request and the retired BAC requirement. The migration adds missing Letter Request rows as **N/A** on existing active transactions and records any duplicate or inapplicable rows it removes in the audit history. Validate the checklist against PACCO's approved reference before the official pilot.
 
 Set `PACCO_SLIP_TEMPLATE_FILE` to a local HTML template prepared from the approved specimen. Use `{{requirements}}` for the item list and place `{{project}}`, `{{projectreference}}`, `{{transaction}}`, `{{type}}`, `{{date}}`, `{{issuer}}`, and `{{remarks}}` wherever the form calls for those values. Include print styles in the template so the saved slip retains its layout. Open a slip from audit history and use the browser's Print command.
 

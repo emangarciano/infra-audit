@@ -1709,6 +1709,10 @@ function transactionActions(record) {
   return actions.map(([value, label, style = 'primary']) => `<button class="${style}" data-action="${value}" type="button">${label}</button>`).join('');
 }
 
+function transactionProjectSummary(record, project = record.project_summary) {
+  return projectSummary(project, { showVoucher: true, voucher: record.voucher });
+}
+
 function refreshTransaction(record, checklistDraft) {
   const activeGroup = screen.querySelector('.checklist-tabs [aria-selected="true"]')?.dataset.group;
   displayTransaction(record, { checklistDraft, activeGroup });
@@ -1736,7 +1740,7 @@ function displayTransaction(record, {
   const transactionType = record.type === 'bac' ? 'BAC Documentation' : lookups.types[record.type];
   const actions = savedChecklist ? '' : transactionActions(record);
   const summary = `<section class="panel record-summary">
-    <div id="transaction-project-summary">${projectSummary(record.project_summary, { showVoucher: true, voucher: record.voucher })}</div>
+    <div id="transaction-project-summary">${transactionProjectSummary(record)}</div>
     <div class="transaction-badges">
       <span class="badge">${escape(transactionType)}</span>
       ${badge(record.status, record.voided)}
@@ -1925,7 +1929,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
         onSaved: (orders) => {
           amendmentBadgesContainer.innerHTML = amendmentBadges(orders);
           api(`/projects/${record.project_id}`).then((project) => {
-            if (currentPage()) projectHeader.innerHTML = projectSummary(project, { showVoucher: true, voucher: record.voucher });
+            if (currentPage()) projectHeader.innerHTML = transactionProjectSummary(record, project);
           }).catch(() => {
             if (currentPage()) showNotice('Amendment saved. Reopen the transaction to refresh the project summary.', true);
           });
@@ -2044,7 +2048,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
     if (!currentPage()) return;
     if (automatic) {
       record = updated;
-      projectHeader.innerHTML = projectSummary(record.project_summary, { showVoucher: true, voucher: record.voucher });
+      projectHeader.innerHTML = transactionProjectSummary(record);
       draftRevision = updated.revision;
       draft = remainingDraft;
       for (const item of record.checklist) documentDrafts.set(item.id, item);

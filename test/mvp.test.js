@@ -657,10 +657,15 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
   });
 
   await t.test('Letter Request appears once on each applicable checklist and saves its Date Received', async () => {
+    const transactions = {};
     for (const type of ['advance', 'progress', 'final', 'retention', 'bac']) {
       const { id } = await success('/transactions', post({ project_id: project.id, type, received_on: '2026-10-02' }, auditor), 201);
       const path = `/transactions/${id}`;
       const opened = await success(path, { cookie: auditor });
+      transactions[type] = opened;
+      assert.equal((await request(`${path}/checklist`, patch({
+        revision: opened.revision, new_label: 'letter request',
+      }, auditor))).status, 400);
       const letters = opened.checklist.filter(({ label }) => label === 'Letter Request');
       assert.equal(letters.length, type === 'bac' ? 0 : 1, type);
       if (type === 'bac') continue;
@@ -673,6 +678,26 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       const saved = await success(path, { cookie: auditor });
       assert.equal(saved.checklist.find((item) => item.id === letter.id).document_fields.received_date, '2026-10-01');
     }
+    const { advance, bac, retention } = transactions;
+    await db.pool.query(`
+      INSERT INTO checklist_items (transaction_id, label, custom, remarks)
+      SELECT id, 'Letter Request', true, 'Legacy custom letter' FROM unnest($1::int[]) AS id
+    `, [[advance.id, bac.id]]);
+    await db.pool.query('DELETE FROM checklist_items WHERE transaction_id = $1 AND label = $2', [retention.id, 'Letter Request']);
+    await migrate(db);
+    await migrate(db);
+
+    const reloaded = await success(`/transactions/${advance.id}`, { cookie: auditor });
+    const [letter, ...duplicates] = reloaded.checklist.filter(({ label }) => label === 'Letter Request');
+    assert.deepEqual(duplicates, []);
+    assert.equal(letter.id, advance.checklist.find(({ label }) => label === 'Letter Request').id);
+    assert.equal(letter.remarks, 'Letter filed');
+    assert.equal(letter.document_fields.received_date, '2026-10-01');
+    assert.equal(reloaded.history.at(-1).details.checklist_removals[0].before.remarks, 'Legacy custom letter');
+    const reloadedBac = await success(`/transactions/${bac.id}`, { cookie: auditor });
+    assert.equal(reloadedBac.checklist.some(({ label }) => label === 'Letter Request'), false);
+    const reloadedRetention = await success(`/transactions/${retention.id}`, { cookie: auditor });
+    assert.deepEqual(reloadedRetention.checklist.filter(({ label }) => label === 'Letter Request').map(({ state }) => state), ['N/A']);
   });
 
   await t.test('Retention claims save certificate and bond details', async () => {
