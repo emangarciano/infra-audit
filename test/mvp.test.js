@@ -656,7 +656,26 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(retainedLegacy.order_number, 'RO-legacy');
   });
 
-  await t.test('Retention claims start with three requirements and save certificate and bond details', async () => {
+  await t.test('Letter Request appears once on each applicable checklist and saves its Date Received', async () => {
+    for (const type of ['advance', 'progress', 'final', 'retention', 'bac']) {
+      const { id } = await success('/transactions', post({ project_id: project.id, type, received_on: '2026-10-02' }, auditor), 201);
+      const path = `/transactions/${id}`;
+      const opened = await success(path, { cookie: auditor });
+      const letters = opened.checklist.filter(({ label }) => label === 'Letter Request');
+      assert.equal(letters.length, type === 'bac' ? 0 : 1, type);
+      if (type === 'bac') continue;
+      const [letter] = letters;
+      assert.deepEqual(letter.field_definitions, [{ key: 'received_date', label: 'Date Received', kind: 'date' }]);
+      await success(`${path}/checklist`, patch({
+        revision: opened.revision,
+        items: [{ id: letter.id, state: 'Checked', remarks: 'Letter filed', document_fields: { received_date: '2026-10-01' } }],
+      }, auditor));
+      const saved = await success(path, { cookie: auditor });
+      assert.equal(saved.checklist.find((item) => item.id === letter.id).document_fields.received_date, '2026-10-01');
+    }
+  });
+
+  await t.test('Retention claims save certificate and bond details', async () => {
     const { id } = await success('/transactions', post({ project_id: project.id, type: 'retention' }, auditor), 201);
     const path = `/transactions/${id}`;
     const retention = await success(path, { cookie: auditor });
@@ -664,6 +683,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       ["Contractor's request", 'Unchecked'],
       ['Certificate of Final Acceptance', 'Unchecked'],
       ['Warranty Bond', 'Unchecked'],
+      ['Letter Request', 'Unchecked'],
     ]);
     const [requestItem, certificate, bond] = retention.checklist;
     assert.deepEqual(requestItem.field_definitions, []);
@@ -691,7 +711,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     await success(`${path}/checklist`, save(items));
     const reloaded = await success(path, { cookie: auditor });
     assert.deepEqual(reloaded.checklist.map(({ document_fields }) => document_fields), [
-      {}, items[0].document_fields, { ...items[1].document_fields, amount_covered: '1234.50' },
+      {}, items[0].document_fields, { ...items[1].document_fields, amount_covered: '1234.50' }, {},
     ]);
   });
 
@@ -702,7 +722,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.deepEqual(progress.checklist.map(({ label }) => label), [
       'Contractor SWA', 'Verified SWA', 'AIR', 'Progress Photos', 'Time Elapsed & Work Accomplished',
       'Certificate of Payment', 'Actual PERT/CPM/S-Curves', 'Materials Test Report',
-      'Certificate of Material Testing', 'Quality Control Assurance', 'Previous Vouchers with SWA/AIR', 'Amendments',
+      'Certificate of Material Testing', 'Quality Control Assurance', 'Previous Vouchers with SWA/AIR', 'Amendments', 'Letter Request',
     ]);
     assert.ok(progress.checklist.every(({ state, custom }) => state === 'Unchecked' && !custom));
     const order = { type: 'extension', order_number: 'PB-EO-1', order_date: '2026-11-12', extension_days: '1,003' };
@@ -773,6 +793,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       'Materials Test Report': { date: '2026-11-01' },
       'Certificate of Material Testing': { date_issued: '2026-11-02' },
       'Quality Control Assurance': { start_date: '2026-10-01', end_date: '2026-10-31' },
+      'Letter Request': { received_date: '2026-10-02' },
     };
     const items = billing.checklist.filter(({ field_definitions }) => field_definitions.length).map((item) => {
       assert.deepEqual(item.field_definitions.map(({ key }) => key), Object.keys(values[item.label]));
@@ -891,6 +912,8 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       deductions: '36.39', net_amount: '963.61',
     };
     assert.deepEqual(await voucher(supervisor), progressVoucher);
+    assert.deepEqual((await success(progress, { cookie: supervisor })).voucher, progressVoucher);
+    assert.equal((await success(progress, { cookie: intake })).voucher, undefined);
     assert.equal(await voucher(intake), undefined);
 
     const final = await register('final', '2026-11-01');
@@ -900,7 +923,11 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     const savedFinal = await saveCertificate(final, { recoupment: '0.01', net_amount: '-99999999999999.01' });
     await saveCertificate(progress, { recoupment: '21' });
     const newest = await register('progress', '2026-11-09');
+    assert.equal((await success(newest, { cookie: auditor })).voucher, null);
     await saveCertificate(newest, { gross: '50' }, 'N/A');
+    assert.equal((await success(newest, { cookie: auditor })).voucher, null);
+    assert.equal((await success(progress, { cookie: auditor })).voucher.net_amount, '962.61');
+    assert.equal(savedFinal.voucher.net_amount, '-99999999999999.01');
     assert.deepEqual(await voucher(), {
       gross: null, liquidated_damage: null, adjusted_gross: null, recoupment: '0.01',
       retention: null, vat: null, ewt: null, gravel_sand_taxes: null, others: null,
@@ -926,6 +953,28 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(upgraded.revision, before.revision + 1);
     assert.equal(upgraded.history.at(-1).details.changes[0].after.id, amendmentRows[0].id);
     assert.deepEqual(upgraded.amendments, []);
+  });
+
+  await t.test('Authorized transaction notes edits can be reopened and cleared', async () => {
+    const { id } = await success('/transactions', post({
+      project_id: project.id, type: 'advance', received_on: '2026-10-03', notes: 'Intake note',
+    }, auditor), 201);
+    const path = `/transactions/${id}`;
+    const original = await success(path, { cookie: supervisor });
+    const notes = 'Followed up with the project engineer.';
+    const edit = { revision: original.revision, notes, actor_id: credentials.supervisor };
+    assert.equal((await request(path, patch(edit, intake))).status, 403);
+    const wrongAccount = await request(path, patch(edit, auditor));
+    assert.equal(wrongAccount.status, 403);
+    assert.equal(wrongAccount.data.code, 'session_account');
+    const updated = await success(path, patch(edit, supervisor));
+    assert.equal((await success(path, { cookie: auditor })).notes, notes);
+    assert.equal((await success(path, { cookie: intake })).notes, undefined);
+    assert.equal(updated.history.at(-1).actor_name, 'Supervisor');
+    assert.deepEqual(updated.history.at(-1).details.changes.notes, { before: 'Intake note', after: notes });
+    assert.equal((await request(path, patch({ ...edit, notes: '' }, supervisor))).status, 409);
+    await success(path, patch({ ...edit, revision: updated.revision, notes: '' }, supervisor));
+    assert.equal((await success(path, { cookie: auditor })).notes, null);
   });
 
   await t.test('Browser checklist saves are attributed only to the expected signed-in auditor', async () => {

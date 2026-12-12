@@ -184,6 +184,14 @@ function projectDeadline(receivedDate, duration) {
   return days < 0 ? null : addCalendarDays(receivedDate, days);
 }
 
+function firstVoucher(certificates) {
+  for (const { document_fields } of certificates) {
+    const voucher = certificateVoucher(document_fields);
+    if (voucher) return voucher;
+  }
+  return null;
+}
+
 async function readProjectVoucher(client, projectId) {
   const { rows } = await client.query(`
     SELECT c.document_fields
@@ -195,11 +203,7 @@ async function readProjectVoucher(client, projectId) {
       AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.transaction_id = t.id AND e.kind = 'void')
     ORDER BY r.id DESC, c.id
   `, [projectId, certificateOfPaymentLabel]);
-  for (const { document_fields } of rows) {
-    const voucher = certificateVoucher(document_fields);
-    if (voucher) return voucher;
-  }
-  return null;
+  return firstVoucher(rows);
 }
 
 export async function readProject(client, user, projectId, { summaryOnly = false } = {}) {
@@ -390,7 +394,11 @@ export async function readTransaction(client, user, transactionId) {
   const items = await checklist(client, transactionId);
   const orderedItems = record.type === 'bac' ? groupBacChecklist(items) : items;
   const amendments = record.type === 'progress' ? await readTransactionAmendments(client, transactionId) : undefined;
-  return { ...record, history, project_summary, amendments,
+  const voucher = record.type === 'progress' || record.type === 'final'
+    ? firstVoucher(items.filter(({ state, label }) =>
+      state !== 'N/A' && label.trim().toLowerCase() === certificateOfPaymentLabel.toLowerCase()))
+    : null;
+  return { ...record, history, project_summary, amendments, voucher,
     checklist: orderedItems.map((item) => checklistItemDetails(record.type, item)) };
 }
 

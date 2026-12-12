@@ -77,6 +77,7 @@ nav a:focus-visible { outline-offset: -3px; }
 }
 .transaction-badges .badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .transaction-badges + .definition-grid { margin-top: .625rem; }
+.transaction-note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (min-width: 48rem) {
   .new-project-form, .new-transaction-form { width: 50vw; margin-inline: auto; }
 }

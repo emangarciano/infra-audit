@@ -121,8 +121,11 @@ export function createApp(database, references, { origin, preview, serveStatic =
     requireExpectedAccount(user, req.query.account_id);
     return readTransaction(client, user, id(req.params.id));
   }));
-  app.patch('/api/transactions/:id', handle(auditRoles, (client, user, req) =>
-    correctTransaction(client, user, id(req.params.id), payload(req))));
+  app.patch('/api/transactions/:id', handle(auditRoles, (client, user, req) => {
+    const body = payload(req);
+    requireExpectedAccount(user, body.actor_id);
+    return correctTransaction(client, user, id(req.params.id), body);
+  }));
   app.patch('/api/transactions/:id/checklist', handle(auditRoles, (client, user, req) => {
     const body = payload(req);
     requireExpectedAccount(user, body.actor_id);

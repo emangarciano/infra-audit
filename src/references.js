@@ -2,6 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { certificateOfPaymentLabel } from '../public/certificate-of-payment.js';
 import { types, text } from './domain.js';
 
+export const letterRequestLabel = 'Letter Request';
+
+export function isLetterRequest(label) {
+  return label.trim().toLowerCase() === letterRequestLabel.toLowerCase();
+}
+
 const bacGroupRanges = [
   ['preparation', 'APP/SPP', 'Checklist of Requirements'],
   ['evaluation', 'Abstract of Bids as Read', 'Notice of Post-Qualification'],
@@ -71,7 +77,7 @@ export function escapeHtml(value) {
 
 export async function loadReferences(env = process.env, { bacSource } = {}) {
   const checklists = {
-    advance: ['COA Received Contract', 'Billboard Photo', 'Letter Request', 'Advance Payment Bond'],
+    advance: ['COA Received Contract', 'Billboard Photo', letterRequestLabel, 'Advance Payment Bond'],
     progress: [
       'Contractor SWA',
       'Verified SWA',
@@ -121,6 +127,12 @@ export async function loadReferences(env = process.env, { bacSource } = {}) {
       const label = cell[1] === undefined ? cell[2] : cell[1].replaceAll('""', '"');
       return text(label, 'Checklist label', 240, true);
     });
+  }
+  for (const type of Object.keys(types)) {
+    const labels = checklists[type] ?? [];
+    const firstLetter = labels.findIndex(isLetterRequest);
+    checklists[type] = labels.filter((label, index) => !isLetterRequest(label) || (type !== 'bac' && index === firstLetter));
+    if (type !== 'bac' && firstLetter === -1) checklists[type].push(letterRequestLabel);
   }
   const layout = env.PACCO_SLIP_TEMPLATE_FILE
     ? await readFile(env.PACCO_SLIP_TEMPLATE_FILE, 'utf8')

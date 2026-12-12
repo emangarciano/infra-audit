@@ -6,6 +6,7 @@ import {
 } from '../public/certificate-of-payment.js';
 import { RequestError } from './database.js';
 import { amount, date, oneOf, text } from './domain.js';
+import { isLetterRequest } from './references.js';
 
 const fields = {
   date: { label: 'Date', kind: 'date' },
@@ -75,6 +76,9 @@ const documents = {
 };
 
 export function checklistFields(type, item) {
+  if (type !== 'bac' && isLetterRequest(item.label)) {
+    return [{ key: 'received_date', ...fields.received_date, label: 'Date Received' }];
+  }
   if ((type === 'progress' || type === 'final') && item.label.trim().toLowerCase() === certificateOfPaymentLabel.toLowerCase()) {
     return certificateFields.map((key) => ({ key, ...fields[key], computed: certificateCalculatedFields.includes(key) }));
   }

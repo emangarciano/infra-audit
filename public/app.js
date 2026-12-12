@@ -728,6 +728,7 @@ function projectSummary(record, {
   badgeLabel = record.project_status,
   deadlineLabel = 'Revised deadline',
   showVoucher = false,
+  voucher = record.voucher,
 } = {}) {
   const audit = isAuditRole();
   const voucherVisible = audit && showVoucher;
@@ -752,7 +753,7 @@ function projectSummary(record, {
         <div><dt>${escape(deadlineLabel)}</dt><dd>${escape(deadline ?? '—')}${deadline && today() > deadline ? ` ${badge('Expired')}` : ''}</dd></div>
       </dl>` : ''}
       ${voucherVisible ? `<div class="project-voucher">
-        ${voucherAmounts(record.voucher, [['gross', 'Gross Amount'], ['deductions', 'Deductions'], ['net_amount', 'Net Amount']])}
+        ${voucherAmounts(voucher, [['gross', 'Gross Amount'], ['deductions', 'Deductions'], ['net_amount', 'Net Amount']])}
         <button type="button" id="voucher-details" aria-haspopup="dialog" aria-controls="action-dialog">See details</button>
       </div>` : ''}
     </div>`;
@@ -1735,7 +1736,7 @@ function displayTransaction(record, {
   const transactionType = record.type === 'bac' ? 'BAC Documentation' : lookups.types[record.type];
   const actions = savedChecklist ? '' : transactionActions(record);
   const summary = `<section class="panel record-summary">
-    <div id="transaction-project-summary">${projectSummary(record.project_summary)}</div>
+    <div id="transaction-project-summary">${projectSummary(record.project_summary, { showVoucher: true, voucher: record.voucher })}</div>
     <div class="transaction-badges">
       <span class="badge">${escape(transactionType)}</span>
       ${badge(record.status, record.voided)}
@@ -1744,7 +1745,10 @@ function displayTransaction(record, {
     ${record.obligation_request_reference ? `<dl class="definition-grid">
       <div><dt>Obligation request reference</dt><dd>${escape(record.obligation_request_reference)}</dd></div>
     </dl>` : ''}
-    ${audit && record.voided && record.notes ? `<p class="form-actions">${escape(record.notes)}</p>` : ''}
+    ${audit ? `<div id="transaction-notes" class="form-actions"${record.notes ? '' : ' hidden'}>
+      <strong>Notes</strong>
+      <p class="transaction-note-text">${escape(record.notes)}</p>
+    </div>` : ''}
     ${editable || actions ? `<div class="actions summary-actions">
       ${editable ? `<div${actions ? ' class="transaction-save-divider"' : ''}>
       <button id="save-checklist" class="primary icon-button" type="submit" form="checklist-form"
@@ -1752,7 +1756,8 @@ function displayTransaction(record, {
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M7 3v6h10V3 M7 21v-8h10v8"/>
-        </svg>Save</button></div>` : ''}${actions}
+        </svg>Save</button></div>
+      <button type="button" id="edit-transaction-notes" aria-haspopup="dialog" aria-controls="action-dialog">Edit notes</button>` : ''}${actions}
     </div>` : ''}
   </section>`;
   const checklist = audit ? checklistPanel(checklistItems, editable, record, activeGroup) : '';
@@ -1763,6 +1768,9 @@ function displayTransaction(record, {
       <h2>${audit ? 'Audit history' : 'Movement history'}</h2>
       <div id="transaction-history-list"></div>
     </section>`);
+  if (!editable) {
+    screen.querySelector('#voucher-details')?.addEventListener('click', () => openVoucherDetails(record.voucher));
+  }
   renderTransactionHistory(record, audit);
   if (audit) {
     const contents = screen.querySelector('.checklist-content');
@@ -1801,9 +1809,14 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
   const checklistError = checklistForm.querySelector('[role="alert"]');
   const documentDialog = screen.querySelector('#document-dialog');
   const saveButton = screen.querySelector('#save-checklist');
+  const editNotesButton = screen.querySelector('#edit-transaction-notes');
+  const notes = screen.querySelector('#transaction-notes');
   const actionButtons = screen.querySelectorAll('[data-action]');
   const complianceCount = screen.querySelector('#compliance-count');
   const projectHeader = screen.querySelector('#transaction-project-summary');
+  projectHeader.addEventListener('click', (event) => {
+    if (event.target.closest('#voucher-details')) openVoucherDetails(record.voucher);
+  });
   const draftStatus = checklistForm.querySelector('[data-draft-status]');
   const draftReview = checklistForm.querySelector('[data-draft-review]');
   const documentDrafts = new Map(checklistItems.map((item) => [item.id, item]));
@@ -1912,7 +1925,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
         onSaved: (orders) => {
           amendmentBadgesContainer.innerHTML = amendmentBadges(orders);
           api(`/projects/${record.project_id}`).then((project) => {
-            if (currentPage()) projectHeader.innerHTML = projectSummary(project);
+            if (currentPage()) projectHeader.innerHTML = projectSummary(project, { showVoucher: true, voucher: record.voucher });
           }).catch(() => {
             if (currentPage()) showNotice('Amendment saved. Reopen the transaction to refresh the project summary.', true);
           });
@@ -1927,6 +1940,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
     checklistForm.inert = true;
     actionButtons.forEach((button) => { button.disabled = true; });
     saveButton.disabled = true;
+    editNotesButton.disabled = true;
     try {
       return await api(path, 'PATCH', { ...body, revision: record.revision }, signal);
     } finally {
@@ -1934,11 +1948,39 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
       checklistForm.inert = false;
       actionButtons.forEach((button) => { button.disabled = false; });
       saveButton.disabled = false;
+      editNotesButton.disabled = false;
       if (currentPage() && document.activeElement === document.body && focused?.isConnected) {
         focused.focus({ preventScroll: true });
       }
     }
   }
+
+  editNotesButton.addEventListener('click', () => {
+    dialog.innerHTML = `<h2 id="dialog-title">Edit transaction notes</h2>
+      <form id="transaction-notes-form" class="stack">
+        <div class="notice error" role="alert" tabindex="-1" hidden></div>
+        ${remarks('Notes', 'notes', record.notes, 2500)}
+        <div class="actions">
+          <button type="submit" class="primary">Save notes</button>
+          <button type="button" data-cancel-notes>Cancel</button>
+        </div>
+      </form>`;
+    const form = dialog.querySelector('form');
+    form.querySelector('[data-cancel-notes]').addEventListener('click', () => dialog.close());
+    submit(form, async (body) => {
+      const updated = await saveTransactionForm(`/transactions/${record.id}`, { ...body, actor_id: accountId });
+      if (!currentPage()) return;
+      record = updated;
+      if (!reviewPending && !reviewRequired) draftRevision = record.revision;
+      cacheChecklist();
+      notes.hidden = !record.notes;
+      notes.querySelector('p').textContent = record.notes ?? '';
+      renderTransactionHistory(record, true);
+      if (form.isConnected && dialog.open) dialog.close();
+      showNotice('Notes saved.');
+    }, { localError: form.querySelector('.notice'), conflict: link });
+    dialog.showModal();
+  });
 
   function showChecklistError(error, automatic) {
     reviewRequired = error.code === 'revision';
@@ -2002,7 +2044,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
     if (!currentPage()) return;
     if (automatic) {
       record = updated;
-      projectHeader.innerHTML = projectSummary(record.project_summary);
+      projectHeader.innerHTML = projectSummary(record.project_summary, { showVoucher: true, voucher: record.voucher });
       draftRevision = updated.revision;
       draft = remainingDraft;
       for (const item of record.checklist) documentDrafts.set(item.id, item);
@@ -2017,6 +2059,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
 
   function autosaveChecklist() {
     if (!currentPage() || !draft?.items.length || autosavePaused || reviewPending) return;
+    if (dialog.open && dialog.querySelector('#transaction-notes-form')) return;
     if (documentDialog.open) {
       autosaveDue = true;
     } else {
