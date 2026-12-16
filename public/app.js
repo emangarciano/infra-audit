@@ -5,6 +5,15 @@ import { complianceDescription, complianceReasons, documentComplianceHistory } f
 import { applyChecklistEdits, checklistDraftStore, checklistItemEdit, checklistSaveItems } from './checklist-draft.js';
 import { certificateAmounts, certificateOverrideAmountOptions, certificateOverrideKey } from './certificate-of-payment.js';
 
+const liveDev = location.origin === 'https://infra-audit-dev.garciano-eman.workers.dev';
+if (liveDev) {
+  const label = document.createElement('span');
+  label.className = 'live-data-label';
+  label.textContent = 'Dev · Live data';
+  label.title = 'Changes here also appear in Main.';
+  document.querySelector('.brand').after(label);
+}
+
 const screen = document.querySelector('#screen');
 const toast = document.querySelector('#toast');
 const notice = document.querySelector('#notice');
@@ -1734,7 +1743,7 @@ function displayTransaction(record, {
   const audit = isAuditRole();
   const editable = audit && !record.voided && !savedChecklist;
   const accountId = user?.id;
-  const store = editable ? checklistDraft?.store ?? checklistDraftStore(accountId, record.id) : null;
+  const store = editable ? checklistDraft?.store ?? checklistDraftStore(accountId, record.id, liveDev ? 'infra_audit' : '') : null;
   let draft = store ? checklistDraft?.draft ?? null : null;
   let browserStorageFailed = false;
   if (store && !checklistDraft) {

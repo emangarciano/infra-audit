@@ -35,6 +35,10 @@ form p, .muted { color: var(--muted); }
 }
 .brand { display: flex; align-items: center; gap: .5rem; min-width: 0; padding-block: .375rem; }
 .brand strong { padding-right: .5rem; border-right: 1px solid #7ba99e; letter-spacing: .06em; }
+.live-data-label {
+  background: #ffe5a5; color: #503609; padding: .125rem .5rem; border-radius: var(--radius);
+  font-weight: 700; font-size: .8125rem;
+}
 nav { display: flex; flex-wrap: wrap; align-self: stretch; gap: .125rem; }
 nav a {
   display: inline-flex; align-items: center; color: #e0efeb; padding: .375rem .65rem;

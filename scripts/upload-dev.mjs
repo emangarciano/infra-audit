@@ -17,9 +17,10 @@ export async function uploadDev(cloudflare, accountId, archive, digest) {
   const get = async route => (await cloudflare.request({ method: 'GET', path: root + route })).result;
   const binding = name => metadata.bindings.find(b => b.name === name);
   const id = binding('HYPERDRIVE')?.id;
-  if (id !== '52c9302e5c6c49d18a44a0d7529843dd' ||
+  if (id !== '54736bb0d6074f479f99494185d87478' ||
       metadata.bindings.filter(b => b.type === 'hyperdrive').length !== 1 ||
-      binding('ASSETS')?.type !== 'assets' || binding('PACCO_ORIGIN')?.text !== 'https://' + host ||
+      binding('PACCO_DEVELOPMENT_FIXTURES') || binding('ASSETS')?.type !== 'assets' ||
+      binding('PACCO_ORIGIN')?.text !== 'https://' + host ||
       binding('PACCO_ACCESS_ISSUER')?.text !== 'https://small-snowflake-080c.cloudflareaccess.com' ||
       (await get('/workers/subdomain')).subdomain !== 'garciano-eman') {
     throw new Error('Unexpected Dev bindings or hostname.');
@@ -30,8 +31,8 @@ export async function uploadDev(cloudflare, accountId, archive, digest) {
     throw new Error('Unexpected Dev Access application or policy.');
   }
   const db = await get('/hyperdrive/configs/' + id);
-  if (db.name !== worker || db.origin.host !== 'ep-aged-cherry-bi3dtq2m.c-5.ap-southeast-1.aws.neon.tech' ||
-      db.origin.database !== 'infra_audit_worker_test' || !db.caching?.disabled) {
+  if (db.name !== 'infra-audit' || db.origin.host !== 'ep-aged-cherry-bi3dtq2m.c-5.ap-southeast-1.aws.neon.tech' ||
+      db.origin.database !== 'infra_audit' || !db.caching?.disabled) {
     throw new Error('Unexpected Dev database or cache setting.');
   }
 

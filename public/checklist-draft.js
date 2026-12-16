@@ -1,7 +1,9 @@
 import { applyCertificateAmounts, certificateOverrideKey } from './certificate-of-payment.js';
 
-export function checklistDraftStore(accountId, transactionId) {
-  const key = `pacco:checklist-draft:${accountId}:${transactionId}`;
+export function checklistDraftStore(accountId, transactionId, database = '') {
+  // Preview and live rows can have identical IDs on the same Dev hostname.
+  const scope = database ? database + ':' : '';
+  const key = `pacco:checklist-draft:${scope}${accountId}:${transactionId}`;
   let stored;
 
   return {

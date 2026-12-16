@@ -25,7 +25,7 @@ const payload = JSON.stringify({ revision, metadata, modules, assets });
 const digest = createHash('sha256').update(payload).digest('hex');
 const archive = gzipSync(payload).toString('base64');
 
-function mock({ cached = false, database = 'infra_audit_worker_test', aud = config.vars.PACCO_ACCESS_AUDIENCE } = {}) {
+function mock({ cached = false, database = 'infra_audit', aud = config.vars.PACCO_ACCESS_AUDIENCE } = {}) {
   const writes = [];
   const request = async options => {
     const { path, method } = options;
@@ -35,7 +35,7 @@ function mock({ cached = false, database = 'infra_audit_worker_test', aud = conf
         domain: new URL(config.vars.PACCO_ORIGIN).hostname, aud, policies: [{ decision: 'allow' }],
       } };
       if (path.includes('/hyperdrive/configs/')) return { result: {
-        name: config.name, caching: { disabled: true },
+        name: 'infra-audit', caching: { disabled: true },
         origin: { database, host: 'ep-aged-cherry-bi3dtq2m.c-5.ap-southeast-1.aws.neon.tech' },
       } };
     }
@@ -51,12 +51,14 @@ function mock({ cached = false, database = 'infra_audit_worker_test', aud = conf
   return { request, writes };
 }
 
-test('Dev preserves the Worker runtime and keeps its own database binding and Access audience', () => {
+test('Dev shares the live database and keeps its own Worker, origin and Access audience', () => {
   const main = JSON.parse(readFileSync('wrangler.jsonc'));
   for (const key of ['main', 'assets', 'compatibility_flags', 'compatibility_date', 'rules', 'placement']) {
     assert.deepEqual(config[key], main[key]);
   }
-  assert.notEqual(config.hyperdrive[0].id, main.hyperdrive[0].id);
+  assert.deepEqual(config.hyperdrive, main.hyperdrive);
+  assert.equal(config.vars.PACCO_DEVELOPMENT_FIXTURES, undefined);
+  assert.equal(config.vars.PACCO_ORIGIN, 'https://infra-audit-dev.garciano-eman.workers.dev');
   assert.notEqual(config.vars.PACCO_ACCESS_AUDIENCE, main.vars.PACCO_ACCESS_AUDIENCE);
   assert.equal(config.name, 'infra-audit-dev');
 });
@@ -66,7 +68,7 @@ test('Dev rejects a wrong account, digest, Access audience or database before an
   await assert.rejects(uploadDev(api, 'wrong', archive, digest), /account/);
   await assert.rejects(uploadDev(api, account, archive, 'bad'), /digest/);
   assert.equal(api.writes.length, 0);
-  for (const options of [{ aud: 'wrong' }, { database: 'infra_audit' }]) {
+  for (const options of [{ aud: 'wrong' }, { database: 'infra_audit_worker_test' }]) {
     const other = mock(options);
     await assert.rejects(uploadDev(other, account, archive, digest), /Access|database/);
     assert.equal(other.writes.length, 0);
@@ -99,3 +101,26 @@ for (const cached of [false, true]) {
     assert.deepEqual(route.body, { enabled: true, previews_enabled: false });
   });
 }
+
+test('Switching Dev to live data leaves Preview drafts isolated even when row IDs match', async t => {
+  const { checklistDraftStore } = await import('../public/checklist-draft.js');
+  const storage = new Map();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+  });
+  const legacy = { revision: 1, items: [{ id: 12, state: 'Checked' }] };
+  storage.set('pacco:checklist-draft:1:2', JSON.stringify(legacy));
+  const live = checklistDraftStore(1, 2, 'infra_audit');
+  assert.equal(live.read(), null);
+  const edit = { revision: 1, items: [{ id: 12, state: 'N/A' }] };
+  live.write(edit);
+  assert.deepEqual(checklistDraftStore(1, 2, 'infra_audit').read(), edit);
+  assert.deepEqual(checklistDraftStore(1, 2).read(), legacy);
+});

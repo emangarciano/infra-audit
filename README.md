@@ -87,11 +87,12 @@ The integration suite creates and removes a uniquely named schema in the test da
 ## Deploy to Dev
 
 [Infra Audit Dev](https://infra-audit-dev.garciano-eman.workers.dev/) is restricted
-to Cloudflare account members. After Cloudflare Access, sign in with a PACCO
-account. Dev uses its own Hyperdrive (`infra-audit-dev`) and shares the existing
-`infra_audit_worker_test` database with Preview. Changes there persist across
-deployments. Never reset it or point automated tests at it. The production
-Worker, database and `wrangler.jsonc` stay on Main.
+to Cloudflare account members. Sign in with the same PACCO account as Main.
+**Dev reads and writes live records.** Both Workers use Hyperdrive `infra-audit`
+and the Neon database `infra_audit`. The Dev header shows **Dev · Live data**.
+Changes, including autosaves and login lockouts, affect Main. The Dev browser
+keeps old Preview drafts separate from live drafts. Preview still uses
+`infra_audit_worker_test`. Never run automated write tests against either database.
 
 1. In a clean Codex checkout, run `git fetch origin development`, switch to
    `development` and fast-forward to the fetched commit with `git merge --ff-only FETCH_HEAD`.

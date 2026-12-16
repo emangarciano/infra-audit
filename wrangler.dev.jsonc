@@ -27,13 +27,12 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      "id": "52c9302e5c6c49d18a44a0d7529843dd"
+      "id": "54736bb0d6074f479f99494185d87478"
     }
   ],
   "vars": {
     "PACCO_ORIGIN": "https://infra-audit-dev.garciano-eman.workers.dev",
     "PACCO_ACCESS_ISSUER": "https://small-snowflake-080c.cloudflareaccess.com",
-    "PACCO_ACCESS_AUDIENCE": "a53c96c9ef90cd33ec165b8bfd04f9154f0df96633f203518d1ea84c43a65187",
-    "PACCO_DEVELOPMENT_FIXTURES": "1"
+    "PACCO_ACCESS_AUDIENCE": "a53c96c9ef90cd33ec165b8bfd04f9154f0df96633f203518d1ea84c43a65187"
   }
 }

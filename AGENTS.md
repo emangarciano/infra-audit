@@ -57,7 +57,9 @@ local work. For requested changes, implement, test, commit and push to
 `development`. For a deployment alone use the latest pushed commit without
 creating a commit. Run `npm run prepare:dev` and upload the generated program
 through the authenticated Cloudflare connector. Never use Workers Builds,
-deploy hooks or a Git-triggered build for Dev. Keep Main, its credentials and
-its database untouched. Stop if the Dev resources cannot be verified.
+deploy hooks or a Git-triggered build for Dev. Keep the Main Worker and its configuration
+untouched. Dev shares Main's `infra-audit` Hyperdrive and `infra_audit` database.
+Treat Dev writes as live changes. Run tests with disposable local data only.
+Stop if the Dev resources or shared database target cannot be verified.
 Report the commit, digest, tests, active version, traffic, Access and database
 checks, any unverified steps and the Dev URL.
