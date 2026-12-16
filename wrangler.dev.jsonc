@@ -1,0 +1,39 @@
+{
+  "name": "infra-audit-dev",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-06",
+  "compatibility_flags": [
+    "enable_nodejs_http_server_modules"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "placement": {
+    "region": "aws:ap-southeast-1"
+  },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "rules": [
+    {
+      "type": "Text",
+      "globs": [
+        "**/*.csv"
+      ],
+      "fallthrough": true
+    }
+  ],
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "52c9302e5c6c49d18a44a0d7529843dd"
+    }
+  ],
+  "vars": {
+    "PACCO_ORIGIN": "https://infra-audit-dev.garciano-eman.workers.dev",
+    "PACCO_ACCESS_ISSUER": "https://small-snowflake-080c.cloudflareaccess.com",
+    "PACCO_ACCESS_AUDIENCE": "a53c96c9ef90cd33ec165b8bfd04f9154f0df96633f203518d1ea84c43a65187",
+    "PACCO_DEVELOPMENT_FIXTURES": "1"
+  }
+}

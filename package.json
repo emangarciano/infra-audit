@@ -15,7 +15,11 @@
     "accounts": "node ops/manage.js",
     "test": "node --test",
     "backup": "node ops/database-maintenance.js backup",
-    "restore": "node ops/database-maintenance.js restore"
+    "restore": "node ops/database-maintenance.js restore",
+    "prepare:dev": "node scripts/prepare-dev.mjs"
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
 }

@@ -79,3 +79,42 @@ PACCO_TEST_DATABASE_URL='postgresql://user:password@127.0.0.1/pacco_test' npm te
 ```
 
 The integration suite creates and removes a uniquely named schema in the test database. See [MVP verification evidence](docs/mvp-verification.md) for the development results and the remaining office pilot evidence.
+
+## Deploy to Dev
+
+[Infra Audit Dev](https://infra-audit-dev.garciano-eman.workers.dev/) is restricted
+to Cloudflare account members. After Cloudflare Access, sign in with a PACCO
+account. Dev uses its own Hyperdrive (`infra-audit-dev`) and shares the existing
+`infra_audit_worker_test` database with Preview. Changes there persist across
+deployments. Never reset it or point automated tests at it. The production
+Worker, database and `wrangler.jsonc` stay on Main.
+
+1. In a clean Codex checkout, run `git fetch origin development`, switch to
+   `development` and fast-forward to the fetched commit with `git merge --ff-only FETCH_HEAD`.
+   Check that any Cloudflare build triggers for this repository exclude
+   `development`. A push alone does not deploy Dev.
+2. Use Node 24 and `npm ci`. For new work, implement the change and run
+   `npm test` with `PACCO_TEST_DATABASE_URL` set to a disposable local PostgreSQL
+   test database. Commit and push normally with `git push origin HEAD:development`.
+   For a deployment alone, test the latest pushed revision and skip the commit and push.
+3. Run `npm run prepare:dev`. It verifies a clean checkout and the GitHub branch tip
+   before and after a local Wrangler dry run with `wrangler.dev.jsonc`. It bundles the
+   Worker and BAC CSV, packages the static assets, and prints the commit and SHA-256.
+   No Workers Builds, deploy hooks or hosted compilation are involved.
+4. Check that `git ls-remote origin refs/heads/development` still matches HEAD.
+   If it changed, sync and prepare again. Review `scripts/upload-dev.mjs` and pass the
+   entire generated `.cloudflare/infra-audit-dev-upload.js` as Cloudflare connector
+   `execute` code for account `32fe69220226747e4ca255112089a0c1`. The program checks
+   the digest, Access application and Hyperdrive target, uploads missing assets,
+   then publishes the Worker with its modules and bindings. It enables the Dev
+   hostname with version preview URLs off. It runs no migrations.
+5. Check the Worker's latest deployment for a single active version at 100%.
+   Compare its `workers/message` annotation to the commit and digest, and verify
+   the Dev bindings. Run `node ops/worker-dev-smoke.js --preflight` for anonymous
+   redirects. With an authorized Dev Access service token in `PACCO_DEV_SMOKE_ID`
+   and `PACCO_DEV_SMOKE_SECRET`, omit `--preflight` to compare live static content
+   with the checkout and verify the session API reaches PostgreSQL. Without a
+   token, sign in through Access and check the same paths manually. The expected
+   response from `/api/session` before PACCO sign-in is HTTP 401 with a JSON
+   sign-in prompt after the database transaction begins. Never commit credentials
+   or weaken the Access policy to perform checks.

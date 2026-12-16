@@ -48,3 +48,16 @@ Use the default triage labels when updating ticket status. See `docs/agents/tria
 ### Domain docs
 
 Use the single-context layout when consulting domain terminology and decisions. See `docs/agents/domain.md`.
+
+## Deploy to Dev
+
+“Deploy to Dev” targets only `development` and Worker `infra-audit-dev`. Follow
+[Deploy to Dev](README.md#deploy-to-dev). Fetch and fast-forward first, preserving
+local work. For requested changes, implement, test, commit and push to
+`development`. For a deployment alone use the latest pushed commit without
+creating a commit. Run `npm run prepare:dev` and upload the generated program
+through the authenticated Cloudflare connector. Never use Workers Builds,
+deploy hooks or a Git-triggered build for Dev. Keep Main, its credentials and
+its database untouched. Stop if the Dev resources cannot be verified.
+Report the commit, digest, tests, active version, traffic, Access and database
+checks, any unverified steps and the Dev URL.
