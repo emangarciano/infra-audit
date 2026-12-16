@@ -3,6 +3,7 @@ import { certificateOfPaymentLabel } from '../public/certificate-of-payment.js';
 import { types, text } from './domain.js';
 
 export const letterRequestLabel = 'Letter Request';
+export const retiredRetentionRequest = "contractor's request";
 
 export function isLetterRequest(label) {
   return label.trim().toLowerCase() === letterRequestLabel.toLowerCase();
@@ -77,7 +78,7 @@ export function escapeHtml(value) {
 
 export async function loadReferences(env = process.env, { bacSource } = {}) {
   const checklists = {
-    advance: ['COA Received Contract', 'Billboard Photo', letterRequestLabel, 'Advance Payment Bond'],
+    advance: ['COA Received Contract', 'Billboard Photo', 'Advance Payment Bond'],
     progress: [
       'Contractor SWA',
       'Verified SWA',
@@ -91,7 +92,7 @@ export async function loadReferences(env = process.env, { bacSource } = {}) {
       'Quality Control Assurance',
       'Previous Vouchers with SWA/AIR',
     ],
-    retention: ["Contractor's request", 'Certificate of Final Acceptance', 'Warranty Bond'],
+    retention: ['Certificate of Final Acceptance', 'Warranty Bond'],
   };
   if (env.PACCO_CHECKLIST_FILE) {
     const source = JSON.parse(await readFile(env.PACCO_CHECKLIST_FILE, 'utf8'));
@@ -130,9 +131,9 @@ export async function loadReferences(env = process.env, { bacSource } = {}) {
   }
   for (const type of Object.keys(types)) {
     const labels = checklists[type] ?? [];
-    const firstLetter = labels.findIndex(isLetterRequest);
-    checklists[type] = labels.filter((label, index) => !isLetterRequest(label) || (type !== 'bac' && index === firstLetter));
-    if (type !== 'bac' && firstLetter === -1) checklists[type].push(letterRequestLabel);
+    checklists[type] = labels.filter((label) => !isLetterRequest(label) &&
+      !(type === 'retention' && label.toLowerCase() === retiredRetentionRequest));
+    if (type !== 'bac') checklists[type].unshift(labels.find(isLetterRequest) ?? letterRequestLabel);
   }
   const layout = env.PACCO_SLIP_TEMPLATE_FILE
     ? await readFile(env.PACCO_SLIP_TEMPLATE_FILE, 'utf8')

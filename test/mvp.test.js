@@ -44,6 +44,15 @@ test('A previously entered adjusted gross becomes an override if it differs from
   assert.equal(readCertificateFields({ ...fields, adjusted_gross: '90.00' }).adjusted_gross_overridden, undefined);
 });
 
+test('Standard checklists start with Letter Request except for BAC documentation', async () => {
+  const { checklists } = await loadReferences({});
+  assert.equal(checklists.bac.includes('Letter Request'), false);
+  for (const type of ['advance', 'progress', 'final', 'retention']) {
+    assert.equal(checklists[type][0], 'Letter Request', type);
+  }
+  assert.deepEqual(checklists.retention, ['Letter Request', 'Certificate of Final Acceptance', 'Warranty Bond']);
+});
+
 const url = process.env.PACCO_TEST_DATABASE_URL;
 const philgepsCertificate = 'PhilGEPS Certificate of Registration and Membership';
 const retiredBacRequirement = 'Other Appropriate Licenses and Permits required by law and stated in the PBD';
@@ -148,7 +157,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
   let project;
   let record;
   let selfAssigned;
-  let duplicateRegistration;
+  let repeatBilling;
   let generatedReference;
   let firstSlip;
   let firstSlipPath;
@@ -255,13 +264,10 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       assert.equal((await request('/transactions', post({ ...body, assigned_auditor_id }, intake))).status, 400);
     }
     record = await success('/transactions', post(body, intake), 201);
-    const duplicate = await request('/transactions', post(body, intake));
-    assert.equal(duplicate.status, 409);
-    assert.equal(duplicate.data.code, 'duplicate');
-    const confirmed = await Promise.all([1, 2].map(() =>
-      success('/transactions', post({ ...body, allow_duplicate: true }, intake), 201)));
-    [duplicateRegistration] = confirmed;
-    const registrations = await Promise.all([record, ...confirmed].map(({ id }) =>
+    const repeatBillings = await Promise.all([1, 2].map(() =>
+      success('/transactions', post(body, intake), 201)));
+    [repeatBilling] = repeatBillings;
+    const registrations = await Promise.all([record, ...repeatBillings].map(({ id }) =>
       success(`/transactions/${id}`, { cookie: intake })));
     assert.ok(registrations.every(({ reference }) => reference));
     assert.equal(new Set(registrations.map(({ reference }) => reference)).size, 3);
@@ -275,7 +281,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
 
     const intakeProject = await success(`/projects/${project.id}`, { cookie: intake });
     const pending = intakeProject.transactions;
-    assert.deepEqual(new Set(pending.map(({ id }) => id)), new Set([record.id, ...confirmed.map(({ id }) => id)]));
+    assert.deepEqual(new Set(pending.map(({ id }) => id)), new Set([record.id, ...repeatBillings.map(({ id }) => id)]));
     assert.ok(pending.every((item) => item.status === 'Pending' && item.assigned_auditor_id === credentials['auditor-a']));
     const viewedAuditProject = await success(`/projects/${auditProject.id}`, { cookie: intake });
     assert.deepEqual(viewedAuditProject.transactions.map(({ id }) => id), [selfAssigned.id]);
@@ -295,6 +301,13 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     const byProjectReference = await success('/transactions?q=pw-101', { cookie: intake });
     assert.deepEqual([...new Set(byProjectReference.map((item) => item.project_id))], [project.id]);
     assert.equal(byProjectReference[0].project_reference, fields.reference);
+
+    const advance = { ...body, type: 'advance' };
+    await success('/transactions', post(advance, intake), 201);
+    const duplicate = await request('/transactions', post(advance, intake));
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.data.code, 'duplicate');
+    await success('/transactions', post({ ...advance, allow_duplicate: true }, intake), 201);
 
     const bac = await success(`/transactions/${selfAssigned.id}`, { cookie: otherAuditor });
     assert.equal(bac.checklist.length, 62);
@@ -336,9 +349,9 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(stale.data.code, 'revision');
     assert.equal((await request(`${path}/actions/start`, post({ revision: after.revision }, supervisor))).status, 409);
 
-    const duplicatePath = `/transactions/${duplicateRegistration.id}`;
-    const detail = await success(duplicatePath, { cookie: supervisor });
-    const started = await success(`${duplicatePath}/actions/start`, post({ revision: detail.revision }, supervisor));
+    const repeatPath = `/transactions/${repeatBilling.id}`;
+    const detail = await success(repeatPath, { cookie: supervisor });
+    const started = await success(`${repeatPath}/actions/start`, post({ revision: detail.revision }, supervisor));
     assert.equal(started.record.history.at(-1).actor_id, credentials.supervisor);
 
     const voidCandidate = await success('/transactions', post({
@@ -656,7 +669,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(retainedLegacy.order_number, 'RO-legacy');
   });
 
-  await t.test('Letter Request appears once on each applicable checklist and saves its Date Received', async () => {
+  await t.test('Letter Request comes first and appears once on each applicable checklist and saves its Date Received', async () => {
     const transactions = {};
     for (const type of ['advance', 'progress', 'final', 'retention', 'bac']) {
       const { id } = await success('/transactions', post({ project_id: project.id, type, received_on: '2026-10-02' }, auditor), 201);
@@ -670,6 +683,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       assert.equal(letters.length, type === 'bac' ? 0 : 1, type);
       if (type === 'bac') continue;
       const [letter] = letters;
+      assert.equal(opened.checklist[0].id, letter.id, type);
       assert.deepEqual(letter.field_definitions, [{ key: 'received_date', label: 'Date Received', kind: 'date' }]);
       await success(`${path}/checklist`, patch({
         revision: opened.revision,
@@ -697,7 +711,25 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     const reloadedBac = await success(`/transactions/${bac.id}`, { cookie: auditor });
     assert.equal(reloadedBac.checklist.some(({ label }) => label === 'Letter Request'), false);
     const reloadedRetention = await success(`/transactions/${retention.id}`, { cookie: auditor });
+    assert.equal(reloadedRetention.checklist[0].label, 'Letter Request');
     assert.deepEqual(reloadedRetention.checklist.filter(({ label }) => label === 'Letter Request').map(({ state }) => state), ['N/A']);
+  });
+
+  await t.test('Existing retention claims exclude the retired requirement from counts and new slips', async () => {
+    const { id } = await success('/transactions', post({
+      project_id: project.id, type: 'retention', received_on: '2026-09-22',
+    }, auditor), 201);
+    const path = `/transactions/${id}`;
+    await db.pool.query(`
+      INSERT INTO checklist_items (transaction_id, label, remarks)
+      VALUES ($1, 'Contractor''s request', 'Legacy note')
+    `, [id]);
+    const opened = await success(path, { cookie: auditor });
+    const labels = ['Letter Request', 'Certificate of Final Acceptance', 'Warranty Bond'];
+    assert.deepEqual(opened.checklist.map(({ label }) => label), labels);
+    assert.equal((await success(path, { cookie: intake })).items_needing_compliance, labels.length);
+    const { record: suspended } = await success(`${path}/actions/suspend`, post({ revision: opened.revision }, auditor));
+    assert.deepEqual(suspended.history.at(-1).details.slip.items.map(({ label }) => label), labels);
   });
 
   await t.test('Retention claims save certificate and bond details', async () => {
@@ -705,13 +737,11 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     const path = `/transactions/${id}`;
     const retention = await success(path, { cookie: auditor });
     assert.deepEqual(retention.checklist.map(({ label, state }) => [label, state]), [
-      ["Contractor's request", 'Unchecked'],
+      ['Letter Request', 'Unchecked'],
       ['Certificate of Final Acceptance', 'Unchecked'],
       ['Warranty Bond', 'Unchecked'],
-      ['Letter Request', 'Unchecked'],
     ]);
-    const [requestItem, certificate, bond] = retention.checklist;
-    assert.deepEqual(requestItem.field_definitions, []);
+    const [, certificate, bond] = retention.checklist;
     assert.deepEqual(certificate.field_definitions, [
       { key: 'issuance_date', label: 'Issuance date', kind: 'date' },
     ]);
@@ -736,7 +766,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     await success(`${path}/checklist`, save(items));
     const reloaded = await success(path, { cookie: auditor });
     assert.deepEqual(reloaded.checklist.map(({ document_fields }) => document_fields), [
-      {}, items[0].document_fields, { ...items[1].document_fields, amount_covered: '1234.50' }, {},
+      {}, items[0].document_fields, { ...items[1].document_fields, amount_covered: '1234.50' },
     ]);
   });
 
@@ -745,9 +775,9 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.ok(transactions.some((item) => item.id === record.id && item.type === 'progress'));
     const progress = await success(txPath(), { cookie: otherAuditor });
     assert.deepEqual(progress.checklist.map(({ label }) => label), [
-      'Contractor SWA', 'Verified SWA', 'AIR', 'Progress Photos', 'Time Elapsed & Work Accomplished',
+      'Letter Request', 'Contractor SWA', 'Verified SWA', 'AIR', 'Progress Photos', 'Time Elapsed & Work Accomplished',
       'Certificate of Payment', 'Actual PERT/CPM/S-Curves', 'Materials Test Report',
-      'Certificate of Material Testing', 'Quality Control Assurance', 'Previous Vouchers with SWA/AIR', 'Amendments', 'Letter Request',
+      'Certificate of Material Testing', 'Quality Control Assurance', 'Previous Vouchers with SWA/AIR', 'Amendments',
     ]);
     assert.ok(progress.checklist.every(({ state, custom }) => state === 'Unchecked' && !custom));
     const order = { type: 'extension', order_number: 'PB-EO-1', order_date: '2026-11-12', extension_days: '1,003' };
@@ -762,7 +792,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(updatedProgress.revision, progress.revision);
     assert.deepEqual(updatedProgress.checklist, progress.checklist);
     assert.deepEqual(updatedProgress.amendments, savedOrders);
-    const otherBilling = await success(`/transactions/${duplicateRegistration.id}`, { cookie: otherAuditor });
+    const otherBilling = await success(`/transactions/${repeatBilling.id}`, { cookie: otherAuditor });
     assert.deepEqual(otherBilling.amendments, []);
     const projectOrders = await success(`/projects/${project.id}`, { cookie: auditor });
     assert.deepEqual(projectOrders.contract_details.extensions.map(({ order_number }) => order_number),
@@ -804,7 +834,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
   });
 
   await t.test('Progress Billing document details preserve dates and signed slippage and calculate certificate amounts', async () => {
-    const path = `/transactions/${duplicateRegistration.id}`;
+    const path = `/transactions/${repeatBilling.id}`;
     const billing = await success(path, { cookie: auditor });
     const values = {
       'Verified SWA': { date: '2026-11-12', start_date: '2026-10-01', end_date: '2026-10-31', progress: '52.25', amount: '500000.00' },
@@ -964,9 +994,9 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
   });
 
   await t.test('The Progress Billing upgrade adds a single Amendments row to older checklists', async () => {
-    const path = `/transactions/${duplicateRegistration.id}`;
+    const path = `/transactions/${repeatBilling.id}`;
     await db.pool.query("DELETE FROM checklist_items WHERE transaction_id = $1 AND label = 'Amendments'", [
-      duplicateRegistration.id,
+      repeatBilling.id,
     ]);
     const before = await success(path, { cookie: auditor });
     await migrate(db);

@@ -8,7 +8,7 @@ import {
   addCalendarDays, amount, amountForCopy, auditRoles, checklistStates, date, id, movementKinds,
   oneOf, requireRevision, statusNames, text, today, types,
 } from './domain.js';
-import { groupBacChecklist, isLetterRequest, renderSlip } from './references.js';
+import { groupBacChecklist, isLetterRequest, letterRequestLabel, renderSlip, retiredRetentionRequest } from './references.js';
 
 const txColumns = `
   t.id, t.project_id, p.title AS project, p.reference AS project_reference, t.type, t.reference,
@@ -296,8 +296,8 @@ export async function createTransaction(client, user, body, references) {
     [auditorId, auditRoles],
   );
   if (!auditor.rowCount) throw new RequestError(400, 'Select an active auditor.');
-  await client.query('SELECT pg_advisory_xact_lock(713, hashtext($1))', [`${projectId}:${type}:${receivedOn}`]);
-  if (body.allow_duplicate !== true) {
+  if (type !== 'progress' && body.allow_duplicate !== true) {
+    await client.query('SELECT pg_advisory_xact_lock(713, hashtext($1))', [`${projectId}:${type}:${receivedOn}`]);
     const existing = await client.query(`
       SELECT t.id FROM transactions t
       WHERE t.project_id = $1 AND t.type = $2 AND t.received_on = $3
@@ -366,11 +366,18 @@ async function findTransaction(client, transactionId) {
   return result.rows[0];
 }
 
-async function checklist(client, transactionId) {
+// Exclude retired standard items from older checklists without changing saved audit data.
+const applicableChecklist = `
+  FROM checklist_items WHERE transaction_id = $1
+    AND NOT ($2 = 'retention' AND NOT custom AND lower(btrim(label)) = $3)
+`;
+
+async function checklist(client, { id, type }) {
   const result = await client.query(`
     SELECT id, label, state, remarks, custom, document_fields, compliance_reasons, compliance_details
-    FROM checklist_items WHERE transaction_id = $1 ORDER BY id
-  `, [transactionId]);
+    ${applicableChecklist}
+    ORDER BY (lower(btrim(label)) = lower($4)) DESC, id
+  `, [id, type, retiredRetentionRequest, letterRequestLabel]);
   return result.rows;
 }
 
@@ -386,12 +393,11 @@ export async function readTransaction(client, user, transactionId) {
   const project_summary = await readProject(client, user, record.project_id, { summaryOnly: true });
   if (!audit) {
     const { rows: [counts] } = await client.query(`
-      SELECT count(*)::int AS items_needing_compliance FROM checklist_items
-      WHERE transaction_id = $1 AND state = 'Unchecked'
-    `, [transactionId]);
+      SELECT count(*)::int AS items_needing_compliance ${applicableChecklist} AND state = 'Unchecked'
+    `, [transactionId, record.type, retiredRetentionRequest]);
     return { ...summary(record), revision: record.revision, history, project_summary, ...counts };
   }
-  const items = await checklist(client, transactionId);
+  const items = await checklist(client, record);
   const orderedItems = record.type === 'bac' ? groupBacChecklist(items) : items;
   const amendments = record.type === 'progress' ? await readTransactionAmendments(client, transactionId) : undefined;
   const voucher = record.type === 'progress' || record.type === 'final'
@@ -450,7 +456,7 @@ export async function correctTransaction(client, user, transactionId, body) {
 
 export async function saveChecklist(client, user, transactionId, body) {
   const record = await openForChange(client, transactionId, body.revision);
-  const currentItems = await checklist(client, transactionId);
+  const currentItems = await checklist(client, record);
   const stored = new Map(currentItems.map((item) => [item.id, item]));
   const items = body.items ?? [];
   if (!Array.isArray(items)) throw new RequestError(400, 'Checklist items must be a list.');
@@ -522,7 +528,7 @@ export async function actOnTransaction(client, user, transactionId, kind, body, 
   const remarks = text(body.remarks, kind === 'void' ? 'Duplicate reason' : 'Action remarks', 1000, kind === 'void');
   const details = { remarks };
   if (kind === 'suspend' || kind === 'certify') {
-    const unchecked = (await checklist(client, transactionId)).filter((item) => item.state === 'Unchecked');
+    const unchecked = (await checklist(client, record)).filter((item) => item.state === 'Unchecked');
     if (kind === 'suspend') {
       if (!unchecked.length) {
         throw new RequestError(400, 'There are no unchecked applicable requirements to include on a suspension slip.');
