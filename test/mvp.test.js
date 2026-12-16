@@ -50,6 +50,8 @@ test('Standard checklists start with Letter Request except for BAC documentation
   for (const type of ['advance', 'progress', 'final', 'retention']) {
     assert.equal(checklists[type][0], 'Letter Request', type);
   }
+  assert.deepEqual(checklists.final.slice(0, checklists.progress.length), checklists.progress);
+  assert.equal(checklists.final.length, checklists.progress.length + 13);
   assert.deepEqual(checklists.retention, ['Letter Request', 'Certificate of Final Acceptance', 'Warranty Bond']);
 });
 
@@ -876,6 +878,136 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       assert.deepEqual(item.document_fields, values[item.label]);
     }
     assert.equal(reloaded.history.at(-1).details.changes.length, items.length);
+  });
+
+  await t.test('Final Billing mirrors Progress Billing and saves Completion fields in one checklist', async () => {
+    const { id: project_id } = await success('/projects', post({
+      reference: 'PW-FINAL', title: 'Final billing fixture', contractor: 'Test contractor', contract_amount: '5000',
+    }, auditor), 201);
+    const register = async (type) => {
+      const { id } = await success('/transactions', post({ project_id, type }, auditor), 201);
+      return success(`/transactions/${id}`, { cookie: auditor });
+    };
+    const progress = await register('progress');
+    const billing = await register('final');
+    const path = `/transactions/${billing.id}`;
+    const definition = ({ label, field_definitions }) => [label, field_definitions];
+    assert.deepEqual(billing.checklist.filter(item => item.checklist_group === 'progress').map(definition),
+      progress.checklist.map(definition));
+    assert.ok(billing.checklist.every(item => !item.custom && item.state === 'Unchecked'));
+    const completion = billing.checklist.slice(progress.checklist.length);
+    assert.ok(completion.every(item => item.checklist_group === 'completion'));
+    const bond = (await register('bac')).checklist.find(item => item.label === 'Performance Security');
+    assert.deepEqual(completion.map(item => [item.label, item.field_definitions.map(field => field.key)]), [
+      ['Request for Final Inspection', []],
+      ['Certificate of Acceptance (End User)', ['date']],
+      ['Certificate of Completion/Provisional Acceptance', ['date']],
+      ['Warranty after Completion', bond.field_definitions.map(field => field.key)],
+      ['Affidavit of No Pending Claims', ['date']],
+      ['Affidavit of Quit Claim', ['date']],
+      ['Certificate of Negative Slippage', ['date']],
+      ['Certificate of No Negative Slippage', ['date']],
+      ['Computation of Liquidated Damages', ['amount']],
+      ['As Built Plan', []],
+      ['PTO Certification on Aggregates Paid', ['quantity']],
+      ['BIR Tax Clearance for Final Settlement', ['amount']],
+      ['Certificate of Turnover', []],
+    ]);
+    assert.deepEqual(completion[3].field_definitions, bond.field_definitions);
+    const save = items => patch({ revision: billing.revision, items }, auditor);
+    const change = (label, document_fields) => ({
+      id: billing.checklist.find(item => item.label === label).id, state: 'Checked', document_fields,
+    });
+    for (const item of [
+      change('Certificate of Turnover', { date: '2026-10-15' }),
+      change('Affidavit of Quit Claim', { date: '2026-02-29' }),
+      change('PTO Certification on Aggregates Paid', { quantity: '-0.5' }),
+      change('BIR Tax Clearance for Final Settlement', { amount: '100.123' }),
+    ]) assert.equal((await request(`${path}/checklist`, save([item]))).status, 400);
+
+    const warranty = {
+      effectivity_date: '2026-11-12', surety_name: 'Test Surety', reference: 'W-01', includes_after_completion: false,
+    };
+    const entries = [
+      change('AIR', { date: '2026-11-01', progress: '100' }),
+      change('Certificate of Completion/Provisional Acceptance', { date: '2026-11-11' }),
+      change('Warranty after Completion', warranty),
+      change('PTO Certification on Aggregates Paid', { quantity: '1,200.125' }),
+      change('Computation of Liquidated Damages', { amount: '1,200.5' }),
+      change('BIR Tax Clearance for Final Settlement', { amount: '45' }),
+    ];
+    const order = { type: 'extension', order_number: 'FB-1', order_date: '2026-11-10', extension_days: '2' };
+    const orders = await success(`${path}/amendments`, post(order, auditor), 201);
+    await success(`${path}/checklist`, save(entries));
+    const saved = await success(path, { cookie: supervisor });
+    assert.deepEqual(saved.amendments, orders);
+    assert.equal(saved.project_summary.project_status, 'Complete');
+    assert.deepEqual(entries.map(({ id }) => saved.checklist.find(row => row.id === id).document_fields), [
+      { date: '2026-11-01', progress: '100.00' }, { date: '2026-11-11' }, warranty,
+      { quantity: '1200.125' }, { amount: '1200.50' }, { amount: '45.00' },
+    ]);
+    const summary = await success(path, { cookie: intake });
+    assert.equal(summary.checklist, undefined);
+    assert.equal(summary.items_needing_compliance, billing.checklist.length - entries.length);
+    const { record: suspended } = await success(`${path}/actions/suspend`, post({ revision: saved.revision }, auditor));
+    assert.deepEqual(suspended.history.at(-1).details.slip.items.map(item => item.label),
+      billing.checklist.filter(row => !entries.some(entry => entry.id === row.id)).map(row => row.label));
+  });
+
+  await t.test('Opening an older Final Billing concurrently adds each missing requirement once and preserves evidence', async () => {
+    const { id } = await success('/transactions', post({
+      project_id: project.id, type: 'final', obligation_request_reference: 'Legacy final fixture',
+    }, auditor), 201);
+    const path = `/transactions/${id}`;
+    await db.pool.query(`DELETE FROM checklist_items WHERE transaction_id = $1
+      AND label NOT IN ('Letter Request', 'Certificate of Payment')`, [id]);
+    const { rows: [certificate] } = await db.pool.query(`
+      UPDATE checklist_items SET state = 'Checked', remarks = 'Original', document_fields = '{"gross":"250.00"}'
+      WHERE transaction_id = $1 AND label = 'Certificate of Payment' RETURNING id
+    `, [id]);
+    await db.pool.query(`
+      INSERT INTO checklist_items (transaction_id, label, custom, remarks) VALUES
+        ($1, 'Development fixture — sample requirement A', false, NULL),
+        ($1, 'Development fixture — sample requirement B', false, 'Preserve this note'),
+        ($1, 'Additional document', true, NULL)
+    `, [id]);
+    const open = cookie => success(path, { cookie });
+    const before = await open(intake);
+    const [updated, concurrent] = await Promise.all([open(auditor), open(otherAuditor)]);
+    assert.deepEqual(updated.checklist, concurrent.checklist);
+    assert.equal(updated.revision, before.revision + 1);
+    assert.equal((await open(auditor)).revision, updated.revision);
+    assert.equal(updated.history.at(-1).actor_name, 'Database migration');
+    const rows = updated.checklist;
+    const payment = rows.find(item => item.id === certificate.id);
+    assert.equal(payment.remarks, 'Original');
+    assert.equal(payment.document_fields.gross, '250.00');
+    assert.equal(payment.state, 'Checked');
+    assert.deepEqual(rows.filter(item => item.label.startsWith('Development fixture')).map(item => item.remarks),
+      ['Preserve this note']);
+    assert.equal(rows.filter(item => item.custom && item.label === 'Additional document').length, 1);
+    assert.deepEqual(rows.filter(item => references.checklists.final.includes(item.label)).map(item => item.label),
+      references.checklists.final);
+    assert.ok(rows.filter(item => item.checklist_group === 'completion').every(item => item.state === 'N/A'));
+    assert.equal((await open(intake)).items_needing_compliance, rows.filter(item => item.state === 'Unchecked').length);
+  });
+
+  await t.test('Audited and voided Final Billings keep their historical checklists', async () => {
+    for (const action of ['certify', 'void']) {
+      const { id } = await success('/transactions', post({
+        project_id: project.id, type: 'final', obligation_request_reference: 'Historical ' + action,
+      }, auditor), 201);
+      const path = `/transactions/${id}`;
+      const { revision } = await success(path, { cookie: supervisor });
+      await db.pool.query(`DELETE FROM checklist_items WHERE transaction_id = $1 AND label <> 'Letter Request'`, [id]);
+      const { record: closed } = await success(`${path}/actions/${action}`, post({
+        revision, remarks: 'Historical fixture', justification: 'Reviewed the legacy checklist',
+      }, supervisor));
+      const reopened = await success(path, { cookie: auditor });
+      assert.deepEqual(reopened.checklist.map(item => item.label), ['Letter Request']);
+      assert.equal(reopened.revision, closed.revision);
+      assert.equal(reopened.history.at(-1).kind, action);
+    }
   });
 
   await t.test('Final Billing preserves earlier manual values and saves and resets certificate overrides', async () => {

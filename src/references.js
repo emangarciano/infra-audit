@@ -9,6 +9,52 @@ export function isLetterRequest(label) {
   return label.trim().toLowerCase() === letterRequestLabel.toLowerCase();
 }
 
+export const performanceSecurityFields = ['effectivity_date', 'surety_name', 'reference', 'includes_after_completion'];
+export const completionCertificateLabel = 'Certificate of Completion/Provisional Acceptance';
+const completionDocuments = [
+  ['Request for Final Inspection', []],
+  ['Certificate of Acceptance (End User)', ['date']],
+  [completionCertificateLabel, ['date']],
+  ['Warranty after Completion', performanceSecurityFields],
+  ['Affidavit of No Pending Claims', ['date']],
+  ['Affidavit of Quit Claim', ['date']],
+  ['Certificate of Negative Slippage', ['date']],
+  ['Certificate of No Negative Slippage', ['date']],
+  ['Computation of Liquidated Damages', ['amount']],
+  ['As Built Plan', []],
+  ['PTO Certification on Aggregates Paid', ['quantity']],
+  ['BIR Tax Clearance for Final Settlement', ['amount']],
+  ['Certificate of Turnover', []],
+];
+export const completionFields = new Map(completionDocuments.map(([label, keys]) => [label.toLowerCase(), keys]));
+
+function standardBillingLabel(item) {
+  const label = item.label.trim().toLowerCase();
+  // Historical checklists may have a manually added letter or certificate in place of a standard row.
+  if (!item.custom || isLetterRequest(label) || label === certificateOfPaymentLabel.toLowerCase()) return label;
+  return null;
+}
+
+export function missingFinalRequirements(items, labels) {
+  const recorded = new Set(items.map(standardBillingLabel));
+  // A completed template is a snapshot. Later changes to Progress configuration apply to new billings only.
+  if ([...completionFields.keys()].every((label) => recorded.has(label))) return [];
+  return labels.filter((label) => !recorded.has(label.toLowerCase()));
+}
+
+export function groupFinalChecklist(items, labels) {
+  const order = new Map(labels.map((label, i) => [label.toLowerCase(), i]));
+  const position = (item) => order.get(standardBillingLabel(item)) ?? labels.length;
+  const progress = [];
+  const completion = [];
+  for (const item of items) {
+    if (completionFields.has(standardBillingLabel(item))) completion.push({ ...item, checklist_group: 'completion' });
+    else progress.push({ ...item, checklist_group: 'progress' });
+  }
+  const compare = (a, b) => position(a) - position(b);
+  return [...progress.sort(compare), ...completion.sort(compare)];
+}
+
 const bacGroupRanges = [
   ['preparation', 'APP/SPP', 'Checklist of Requirements'],
   ['evaluation', 'Abstract of Bids as Read', 'Notice of Post-Qualification'],
@@ -106,16 +152,9 @@ export async function loadReferences(env = process.env, { bacSource } = {}) {
       if (!Array.isArray(labels)) throw new Error(`Supply an array of checklist labels for ${type}.`);
       checklists[type] = labels.map((label) => text(label, 'Checklist label', 240, true));
     }
-  } else if (env.PACCO_DEVELOPMENT_FIXTURES === '1') {
-    for (const type of Object.keys(types).filter((key) => key !== 'bac')) {
-      checklists[type] ??= ['Development fixture — sample requirement A', 'Development fixture — sample requirement B'];
-    }
   }
-  for (const type of ['progress', 'final']) {
-    checklists[type] ??= [];
-    if (!checklists[type].some((label) => label.toLowerCase() === certificateOfPaymentLabel.toLowerCase())) {
-      checklists[type].push(certificateOfPaymentLabel);
-    }
+  if (!checklists.progress.some((label) => label.toLowerCase() === certificateOfPaymentLabel.toLowerCase())) {
+    checklists.progress.push(certificateOfPaymentLabel);
   }
   if (!checklists.progress.some((label) => label.toLowerCase() === 'amendments')) {
     checklists.progress.push('Amendments');
@@ -135,6 +174,9 @@ export async function loadReferences(env = process.env, { bacSource } = {}) {
       !(type === 'retention' && label.toLowerCase() === retiredRetentionRequest));
     if (type !== 'bac') checklists[type].unshift(labels.find(isLetterRequest) ?? letterRequestLabel);
   }
+  const standard = new Set(checklists.progress.map((label) => label.toLowerCase()));
+  const extras = checklists.final.filter((label) => !standard.has(label.toLowerCase()) && !completionFields.has(label.toLowerCase()));
+  checklists.final = [...checklists.progress, ...extras, ...completionDocuments.map(([label]) => label)];
   const layout = env.PACCO_SLIP_TEMPLATE_FILE
     ? await readFile(env.PACCO_SLIP_TEMPLATE_FILE, 'utf8')
     : draftLayout;

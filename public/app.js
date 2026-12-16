@@ -1166,9 +1166,10 @@ const shortChecklistNames = new Map([
   ["List of Contractor's Key Personnel to be assigned to the Contract to be bid", "List of Contractor's Key Personnel"],
 ]);
 
-function checklistDocumentName(item) {
-  if (item.custom || !item.checklist_group) return item.label;
-  return shortChecklistNames.get(item.label.replaceAll('’', "'")) ?? item.label;
+function checklistDocumentNameHtml(item) {
+  const name = item.custom || !item.checklist_group ? item.label
+    : shortChecklistNames.get(item.label.replaceAll('’', "'")) ?? item.label;
+  return escape(name).replaceAll('/', '/<wbr>');
 }
 
 function documentFieldValue(value) {
@@ -1247,7 +1248,7 @@ function checklistRow(item, editable) {
     <td class="checklist-choice"><input type="checkbox" name="not_applicable_${item.id}" value="N/A" aria-label="N/A"
       aria-describedby="${name}"${notApplicable ? ' checked' : ''}${editable ? '' : ' disabled'}></td>
     <th scope="row"><span id="${name}" class="requirement-name">
-      <span>${escape(checklistDocumentName(item))}${item.custom ? ' <span class="muted">(custom)</span>' : ''}</span>
+      <span>${checklistDocumentNameHtml(item)}${item.custom ? ' <span class="muted">(custom)</span>' : ''}</span>
     </span></th>
     <td class="checklist-choice"><input type="checkbox" name="complied_${item.id}" value="Checked" aria-label="OK"
       aria-describedby="${name}"${complied ? ' checked' : ''}${editable ? '' : ' disabled'}></td>
@@ -1274,6 +1275,13 @@ function syncChecklistRow(row, changed) {
   row.dataset.state = checklistState(notApplicable.checked, compliance.checked);
 }
 
+function addRequirement() {
+  return `<div class="checklist-add-requirement form-actions">
+    ${field('Add a transaction-specific requirement', 'new_label', '', 'maxlength="240"')}
+    <button id="add-checklist-requirement" class="primary" type="submit">ADD</button>
+  </div>`;
+}
+
 function checklistRequirements(items, editable, type, activeGroup) {
   const table = (rows) => rows.length ? `<table class="checklist-table">
     <colgroup><col class="checklist-choice-column"><col class="checklist-name-column"><col class="checklist-choice-column"><col></colgroup>
@@ -1281,13 +1289,15 @@ function checklistRequirements(items, editable, type, activeGroup) {
       <th scope="col" class="checklist-choice">OK</th><th scope="col">Details</th></tr></thead>
     <tbody>${rows.map((item) => checklistRow(item, editable)).join('')}</tbody>
   </table>` : '<p class="muted">No requirements have been recorded.</p>';
-  if (type !== 'bac') return table(items);
-  const grouped = new Map(Object.keys(bacGroupLabels).map((group) => [group, []]));
+  if (type !== 'bac' && type !== 'final') return table(items);
+  const groupLabels = type === 'final' ? { progress: 'Progress', completion: 'Completion' } : bacGroupLabels;
+  if (!Object.hasOwn(groupLabels, activeGroup)) activeGroup = Object.keys(groupLabels)[0];
+  const grouped = new Map(Object.keys(groupLabels).map((group) => [group, []]));
   for (const item of items) {
-    const rows = grouped.get(item.checklist_group) ?? grouped.get('others');
+    const rows = grouped.get(item.checklist_group) ?? grouped.get(type === 'final' ? 'progress' : 'others');
     rows.push(item);
   }
-  const tabs = Object.entries(bacGroupLabels).map(([group, title]) => {
+  const tabs = Object.entries(groupLabels).map(([group, title]) => {
     const selected = group === activeGroup;
     const unchecked = grouped.get(group).filter((item) => item.state === 'Unchecked').length;
     return `<button type="button" role="tab" id="checklist-tab-${group}" aria-controls="checklist-${group}"
@@ -1297,7 +1307,10 @@ function checklistRequirements(items, editable, type, activeGroup) {
   }).join('');
   const panels = [...grouped].map(([group, rows]) =>
     `<section class="checklist-group" data-group="${group}" role="tabpanel" id="checklist-${group}" aria-labelledby="checklist-tab-${group}"
-      tabindex="0"${group === activeGroup ? '' : ' hidden'}>${table(rows)}</section>`).join('');
+      tabindex="0"${group === activeGroup ? '' : ' hidden'}>
+      ${table(rows)}
+      ${editable && group === 'progress' ? addRequirement() : ''}
+    </section>`).join('');
   return `<div class="checklist-tabs" role="tablist" aria-label="Requirement groups">${tabs}</div>${panels}`;
 }
 
@@ -1336,16 +1349,13 @@ function bindChecklistTabs(contents) {
 }
 
 function checklistPanel(items, editable, { type, amendments }, activeGroup) {
-  const rows = type === 'progress' ? items.map((item) =>
+  const rows = amendments ? items.map((item) =>
     !item.custom && item.label.trim().toLowerCase() === 'amendments' ? { ...item, amendments } : item) : items;
   const requirements = checklistRequirements(rows, editable, type, activeGroup);
   const contents = editable
     ? `<form id="checklist-form">
       ${requirements}
-      <div class="checklist-add-requirement form-actions">
-        ${field('Add a transaction-specific requirement', 'new_label', '', 'maxlength="240"')}
-        <button id="add-checklist-requirement" class="primary" type="submit">ADD</button>
-      </div>
+      ${type === 'final' ? '' : addRequirement()}
       <p class="muted form-actions" data-draft-status role="status" hidden></p>
       <div class="notice warning form-actions" data-draft-review hidden></div>
       <div class="notice error form-actions" role="alert" tabindex="-1" hidden></div>
@@ -1528,7 +1538,7 @@ function bindCertificateAmounts(form) {
 }
 
 function openDocumentDetails(modal, item, { draft, history, trigger, confirm, amendment }) {
-  const heading = `<h2 id="document-dialog-title">${escape(checklistDocumentName(item))}</h2>`;
+  const heading = `<h2 id="document-dialog-title">${checklistDocumentNameHtml(item)}</h2>`;
   const historyMarkup = `<details class="compliance-history"${confirm ? '' : ' open'}>
     <summary>Compliance history</summary>
     <div data-compliance-history-list></div>
@@ -1719,7 +1729,7 @@ function refreshTransaction(record, checklistDraft) {
 }
 
 function displayTransaction(record, {
-  checklistDraft, savedChecklist = false, activeGroup = 'preparation',
+  checklistDraft, savedChecklist = false, activeGroup,
 } = {}) {
   const audit = isAuditRole();
   const editable = audit && !record.voided && !savedChecklist;

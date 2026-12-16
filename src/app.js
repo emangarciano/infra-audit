@@ -119,17 +119,17 @@ export function createApp(database, references, { origin, preview, serveStatic =
     createTransaction(client, user, payload(req), references), 201));
   app.get('/api/transactions/:id', handle(registerRoles, (client, user, req) => {
     requireExpectedAccount(user, req.query.account_id);
-    return readTransaction(client, user, id(req.params.id));
+    return readTransaction(client, user, id(req.params.id), references);
   }));
   app.patch('/api/transactions/:id', handle(auditRoles, (client, user, req) => {
     const body = payload(req);
     requireExpectedAccount(user, body.actor_id);
-    return correctTransaction(client, user, id(req.params.id), body);
+    return correctTransaction(client, user, id(req.params.id), body, references);
   }));
   app.patch('/api/transactions/:id/checklist', handle(auditRoles, (client, user, req) => {
     const body = payload(req);
     requireExpectedAccount(user, body.actor_id);
-    return saveChecklist(client, user, id(req.params.id), body);
+    return saveChecklist(client, user, id(req.params.id), body, references);
   }));
   app.post('/api/transactions/:id/amendments', handle(auditRoles, (client, user, req) => {
     const body = payload(req);

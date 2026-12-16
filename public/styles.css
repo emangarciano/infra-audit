@@ -309,12 +309,16 @@ dd { margin: .125rem 0 0; overflow-wrap: anywhere; }
 .checklist-group[data-group="financial"] { --group-accent: #939e83; }
 .checklist-group[data-group="technical"] { --group-accent: #8995a8; }
 .checklist-group[data-group="others"] { --group-accent: #a6a5a0; }
+.checklist-group[data-group="progress"] { --group-accent: #829f96; }
+.checklist-group[data-group="completion"] { --group-accent: #879aa9; }
+.checklist-group > .checklist-add-requirement { padding: 0 .5rem .5rem; }
 .checklist-group > p { padding: .625rem; }
 .checklist-table { table-layout: fixed; }
 .checklist-choice-column { width: 2.25rem; }
 .checklist-name-column { width: 25%; }
 .checklist-table th, .checklist-table td { padding: .25rem .35rem; vertical-align: middle; }
 .checklist-table th { white-space: normal; overflow-wrap: anywhere; }
+.checklist-table th.checklist-choice { white-space: nowrap; padding-inline: .125rem; }
 .checklist-table tbody th { color: inherit; background: transparent; font-weight: 400; }
 .checklist-table tbody tr:last-child th { border-bottom: 0; }
 .checklist-choice { text-align: center; }
@@ -436,6 +440,9 @@ dialog .notice { margin: 0; }
 }
 @media (max-width: 38rem) {
   .checklist-add-requirement { width: 100%; }
+  :is(#checklist-progress, #checklist-completion) .checklist-name-column { width: 44%; }
+  :is(#checklist-progress, #checklist-completion) .checklist-item-details { flex-wrap: wrap; }
+  :is(#checklist-progress, #checklist-completion) .checklist-item-details > button { flex: none; }
   .workspace, .header-inner { padding-inline: .625rem; }
   .header-inner { padding-block: .25rem; gap: .125rem .75rem; }
   .account { margin-left: 0; }

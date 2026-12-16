@@ -6,7 +6,7 @@ import {
 } from '../public/certificate-of-payment.js';
 import { RequestError } from './database.js';
 import { amount, date, oneOf, text } from './domain.js';
-import { isLetterRequest } from './references.js';
+import { completionFields, isLetterRequest, performanceSecurityFields } from './references.js';
 
 const fields = {
   date: { label: 'Date', kind: 'date' },
@@ -23,6 +23,7 @@ const fields = {
   reference: { label: 'Reference', kind: 'text' },
   reference_number: { label: 'Reference number', kind: 'text' },
   includes_after_completion: { label: 'Includes after completion', kind: 'boolean' },
+  quantity: { label: 'Quantity', kind: 'number' },
   duration: { label: 'Duration', kind: 'number' },
   progress: { label: 'Progress %', kind: 'progress-percentage' },
   time_elapsed: { label: 'Time elapsed', kind: 'number' },
@@ -40,7 +41,6 @@ const fields = {
   net_amount: { label: 'Net Amount', kind: 'amount' },
 };
 
-const performanceSecurityFields = ['effectivity_date', 'surety_name', 'reference', 'includes_after_completion'];
 const certificateFields = [
   'gross', 'liquidated_damage', 'adjusted_gross', 'recoupment', 'retention', 'vat', 'ewt',
   'accounts_payable', 'gravel_sand_taxes', 'other_deductions', 'net_amount',
@@ -82,7 +82,10 @@ export function checklistFields(type, item) {
   if ((type === 'progress' || type === 'final') && item.label.trim().toLowerCase() === certificateOfPaymentLabel.toLowerCase()) {
     return certificateFields.map((key) => ({ key, ...fields[key], computed: certificateCalculatedFields.includes(key) }));
   }
-  const keys = item.custom ? null : documents[type]?.get(item.label.toLowerCase());
+  const label = item.label.trim().toLowerCase();
+  const keys = item.custom ? null : type === 'final'
+    ? completionFields.get(label) ?? documents.progress.get(label)
+    : documents[type]?.get(label);
   return (keys ?? []).map((key) => ({ key, ...fields[key] }));
 }
 

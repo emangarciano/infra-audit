@@ -8,7 +8,10 @@ import {
   addCalendarDays, amount, amountForCopy, auditRoles, checklistStates, date, id, movementKinds,
   oneOf, requireRevision, statusNames, text, today, types,
 } from './domain.js';
-import { groupBacChecklist, isLetterRequest, letterRequestLabel, renderSlip, retiredRetentionRequest } from './references.js';
+import {
+  completionCertificateLabel, groupBacChecklist, groupFinalChecklist, isLetterRequest, letterRequestLabel,
+  missingFinalRequirements, renderSlip, retiredRetentionRequest,
+} from './references.js';
 
 const txColumns = `
   t.id, t.project_id, p.title AS project, p.reference AS project_reference, t.type, t.reference,
@@ -221,9 +224,9 @@ export async function readProject(client, user, projectId, { summaryOnly = false
   const completion = finalBillingIds.length ? await client.query(`
     SELECT 1 FROM checklist_items
     WHERE transaction_id = ANY($1::int[]) AND state = 'Checked'
-      AND lower(btrim(label)) = 'certificate of completion'
+      AND lower(btrim(label)) IN ('certificate of completion', lower($2))
     LIMIT 1
-  `, [finalBillingIds]) : null;
+  `, [finalBillingIds, completionCertificateLabel]) : null;
   const project_status = completion?.rowCount ? 'Complete' : 'On-going';
   const overview = { ...project, project_status };
   if (!summaryOnly) overview.transactions = rows.map((row) => intake ? summary(row) : { ...summary(row), notes: row.notes });
@@ -370,6 +373,10 @@ async function findTransaction(client, transactionId) {
 const applicableChecklist = `
   FROM checklist_items WHERE transaction_id = $1
     AND NOT ($2 = 'retention' AND NOT custom AND lower(btrim(label)) = $3)
+    AND NOT ($2 = 'final' AND NOT custom
+      AND label IN ('Development fixture — sample requirement A', 'Development fixture — sample requirement B')
+      AND state = 'Unchecked' AND remarks IS NULL AND document_fields = '{}'::jsonb
+      AND compliance_reasons = '{}' AND compliance_details IS NULL)
 `;
 
 async function checklist(client, { id, type }) {
@@ -381,10 +388,32 @@ async function checklist(client, { id, type }) {
   return result.rows;
 }
 
-export async function readTransaction(client, user, transactionId) {
-  await client.query('SELECT id FROM transactions WHERE id = $1 FOR SHARE', [transactionId]);
-  const record = await findTransaction(client, transactionId);
+async function completeFinalChecklist(client, record, items, labels) {
+  if (record.voided || record.status === 'Audited') return;
+  const missing = missingFinalRequirements(items, labels);
+  if (!missing.length) return;
+  const { rows } = await client.query(`
+    INSERT INTO checklist_items (transaction_id, label, state)
+    SELECT $1, label, 'N/A' FROM unnest($2::text[]) AS label
+    RETURNING id, label, state, remarks, custom, document_fields, compliance_reasons, compliance_details
+  `, [record.id, missing]);
+  await event(client, { id: null, displayName: 'Database migration' }, record, 'checklist', {
+    details: { changes: rows.map((after) => ({ before: null, after })) },
+  });
+  await incrementRevision(client, record.id);
+  record.revision++;
+  items.push(...rows);
+}
+
+export async function readTransaction(client, user, transactionId, references) {
   const audit = auditRoles.includes(user.role);
+  // Serialize first opens before inspecting the copied checklist so concurrent upgrades cannot duplicate rows.
+  await client.query(`SELECT id FROM transactions WHERE id = $1 FOR ${audit ? 'NO KEY UPDATE' : 'SHARE'}`, [transactionId]);
+  const record = await findTransaction(client, transactionId);
+  const items = audit ? await checklist(client, record) : [];
+  if (audit && record.type === 'final') {
+    await completeFinalChecklist(client, record, items, references.checklists.final);
+  }
   const result = await client.query(`
     SELECT ${eventColumns} FROM audit_events WHERE transaction_id = $1
       AND ($2 OR kind = ANY($3::text[])) ORDER BY id
@@ -397,10 +426,11 @@ export async function readTransaction(client, user, transactionId) {
     `, [transactionId, record.type, retiredRetentionRequest]);
     return { ...summary(record), revision: record.revision, history, project_summary, ...counts };
   }
-  const items = await checklist(client, record);
-  const orderedItems = record.type === 'bac' ? groupBacChecklist(items) : items;
-  const amendments = record.type === 'progress' ? await readTransactionAmendments(client, transactionId) : undefined;
-  const voucher = record.type === 'progress' || record.type === 'final'
+  const orderedItems = record.type === 'bac' ? groupBacChecklist(items)
+    : record.type === 'final' ? groupFinalChecklist(items, references.checklists.final) : items;
+  const billing = record.type === 'progress' || record.type === 'final';
+  const amendments = billing ? await readTransactionAmendments(client, transactionId) : undefined;
+  const voucher = billing
     ? firstVoucher(items.filter(({ state, label }) =>
       state !== 'N/A' && label.trim().toLowerCase() === certificateOfPaymentLabel.toLowerCase()))
     : null;
@@ -411,8 +441,8 @@ export async function readTransaction(client, user, transactionId) {
 export async function addTransactionAmendment(client, user, transactionId, body) {
   await client.query('SELECT id FROM transactions WHERE id = $1 FOR SHARE', [transactionId]);
   const record = await findTransaction(client, transactionId);
-  if (record.type !== 'progress' || record.voided) {
-    throw new RequestError(409, 'Amendments can be added to active Progress Billing transactions only.');
+  if (!['progress', 'final'].includes(record.type) || record.voided) {
+    throw new RequestError(409, 'Amendments can be added to active Progress Billing or Final Billing transactions only.');
   }
   await createAmendment(client, user, record.project_id, body, transactionId);
   return readTransactionAmendments(client, transactionId);
@@ -431,7 +461,7 @@ async function incrementRevision(client, transactionId) {
   await client.query('UPDATE transactions SET revision = revision + 1 WHERE id = $1', [transactionId]);
 }
 
-export async function correctTransaction(client, user, transactionId, body) {
+export async function correctTransaction(client, user, transactionId, body, references) {
   const record = await openForChange(client, transactionId, body.revision);
   const values = {
     reference: text(body.reference ?? record.reference, 'Transaction reference or title', 200, true),
@@ -451,10 +481,10 @@ export async function correctTransaction(client, user, transactionId, body) {
     });
     await incrementRevision(client, transactionId);
   }
-  return readTransaction(client, user, transactionId);
+  return readTransaction(client, user, transactionId, references);
 }
 
-export async function saveChecklist(client, user, transactionId, body) {
+export async function saveChecklist(client, user, transactionId, body, references) {
   const record = await openForChange(client, transactionId, body.revision);
   const currentItems = await checklist(client, record);
   const stored = new Map(currentItems.map((item) => [item.id, item]));
@@ -507,7 +537,7 @@ export async function saveChecklist(client, user, transactionId, body) {
     await event(client, user, record, 'checklist', { details: { changes } });
     await incrementRevision(client, transactionId);
   }
-  return readTransaction(client, user, transactionId);
+  return readTransaction(client, user, transactionId, references);
 }
 
 const transitions = {
@@ -528,7 +558,9 @@ export async function actOnTransaction(client, user, transactionId, kind, body, 
   const remarks = text(body.remarks, kind === 'void' ? 'Duplicate reason' : 'Action remarks', 1000, kind === 'void');
   const details = { remarks };
   if (kind === 'suspend' || kind === 'certify') {
-    const unchecked = (await checklist(client, record)).filter((item) => item.state === 'Unchecked');
+    const items = await checklist(client, record);
+    const ordered = record.type === 'final' ? groupFinalChecklist(items, references.checklists.final) : items;
+    const unchecked = ordered.filter((item) => item.state === 'Unchecked');
     if (kind === 'suspend') {
       if (!unchecked.length) {
         throw new RequestError(400, 'There are no unchecked applicable requirements to include on a suspension slip.');
@@ -557,7 +589,7 @@ export async function actOnTransaction(client, user, transactionId, kind, body, 
     actualOn, previous: record.status, next: transition?.to ?? record.status, details,
   });
   await incrementRevision(client, transactionId);
-  return { record: await readTransaction(client, user, transactionId), event_id: eventId };
+  return { record: await readTransaction(client, user, transactionId, references), event_id: eventId };
 }
 
 export async function readSlip(client, transactionId, eventId) {
