@@ -6,7 +6,7 @@ import {
 } from '../public/certificate-of-payment.js';
 import { RequestError } from './database.js';
 import { amount, date, oneOf, text } from './domain.js';
-import { completionFields, isLetterRequest, performanceSecurityFields } from './references.js';
+import { completionFields, expiryLabel, isLetterRequest, performanceSecurityFields } from './references.js';
 
 const fields = {
   date: { label: 'Date', kind: 'date' },
@@ -46,6 +46,8 @@ const certificateFields = [
   'accounts_payable', 'gravel_sand_taxes', 'other_deductions', 'net_amount',
 ];
 
+const verifiedSwaFields = ['date', 'start_date', 'end_date', 'progress', 'amount'];
+
 const documents = {
   bac: new Map([
     ['obr', ['reference_number', 'amount']],
@@ -61,7 +63,7 @@ const documents = {
     ['advance payment bond', performanceSecurityFields],
   ]),
   progress: new Map([
-    ['verified swa', ['date', 'start_date', 'end_date', 'progress', 'amount']],
+    ['verified swa', verifiedSwaFields],
     ['air', ['date', 'progress']],
     ['time elapsed & work accomplished', ['time_elapsed', 'slippage']],
     ['time elapsed', ['time_elapsed', 'slippage']],
@@ -83,9 +85,11 @@ export function checklistFields(type, item) {
     return certificateFields.map((key) => ({ key, ...fields[key], computed: certificateCalculatedFields.includes(key) }));
   }
   const label = item.label.trim().toLowerCase();
-  const keys = item.custom ? null : type === 'final'
-    ? completionFields.get(label) ?? documents.progress.get(label)
-    : documents[type]?.get(label);
+  let keys;
+  if (type === 'final' && label === expiryLabel.toLowerCase()) keys = verifiedSwaFields;
+  else if (item.custom) return [];
+  else if (type === 'final') keys = completionFields.get(label) ?? documents.progress.get(label);
+  else keys = documents[type]?.get(label);
   return (keys ?? []).map((key) => ({ key, ...fields[key] }));
 }
 

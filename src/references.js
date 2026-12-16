@@ -11,7 +11,7 @@ export function isLetterRequest(label) {
 
 export const performanceSecurityFields = ['effectivity_date', 'surety_name', 'reference', 'includes_after_completion'];
 export const completionCertificateLabel = 'Certificate of Completion/Provisional Acceptance';
-const expiryLabel = 'VSWA as of Expiry';
+export const expiryLabel = 'VSWA as of Expiry';
 const completionDocuments = [
   ['Request for Final Inspection', []],
   ['Certificate of Acceptance (End User)', ['date']],

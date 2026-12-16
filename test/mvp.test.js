@@ -896,7 +896,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     const definition = ({ label, field_definitions }) => [label, field_definitions];
     const verified = progress.checklist.findIndex(item => item.label === 'Verified SWA');
     assert.deepEqual(billing.checklist.filter(item => item.checklist_group === 'progress').map(definition),
-      progress.checklist.map(definition).toSpliced(verified, 0, ['VSWA as of Expiry', []]));
+      progress.checklist.map(definition).toSpliced(verified, 0, ['VSWA as of Expiry', progress.checklist[verified].field_definitions]));
     assert.ok(billing.checklist.every(item => !item.custom && item.state === 'Unchecked'));
     const completion = billing.checklist.slice(progress.checklist.length + 1);
     assert.ok(completion.every(item => item.checklist_group === 'completion'));
@@ -922,6 +922,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       id: billing.checklist.find(item => item.label === label).id, state: 'Checked', document_fields,
     });
     for (const item of [
+      change('VSWA as of Expiry', { progress: '100.01' }),
       change('Certificate of Turnover', { date: '2026-10-15' }),
       change('Affidavit of Quit Claim', { date: '2026-02-29' }),
       change('PTO Certification on Aggregates Paid', { quantity: '-0.5' }),
@@ -931,7 +932,15 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     const warranty = {
       effectivity_date: '2026-11-12', surety_name: 'Test Surety', reference: 'W-01', includes_after_completion: false,
     };
+    const expirySwa = {
+      date: '2026-10-01', start_date: '2026-09-01', end_date: '2026-09-30', progress: '85.25', amount: '4262.50',
+    };
+    const verifiedSwa = {
+      date: '2026-11-01', start_date: '2026-10-01', end_date: '2026-10-31', progress: '100.00', amount: '5000.00',
+    };
     const entries = [
+      change('VSWA as of Expiry', expirySwa),
+      change('Verified SWA', verifiedSwa),
       change('AIR', { date: '2026-11-01', progress: '100' }),
       change('Certificate of Completion/Provisional Acceptance', { date: '2026-11-11' }),
       change('Warranty after Completion', warranty),
@@ -946,6 +955,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.deepEqual(saved.amendments, orders);
     assert.equal(saved.project_summary.project_status, 'Complete');
     assert.deepEqual(entries.map(({ id }) => saved.checklist.find(row => row.id === id).document_fields), [
+      expirySwa, verifiedSwa,
       { date: '2026-11-01', progress: '100.00' }, { date: '2026-11-11' }, warranty,
       { quantity: '1200.125' }, { amount: '1200.50' }, { amount: '45.00' },
     ]);
@@ -969,6 +979,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(checklist[verified].remarks, 'Original');
     assert.equal(checklist[verified - 1].label, 'VSWA as of Expiry');
     assert.equal(checklist[verified - 1].state, 'N/A');
+    assert.deepEqual(checklist[verified - 1].field_definitions, checklist[verified].field_definitions);
     assert.equal(checklist.filter(item => item.label === 'VSWA as of Expiry').length, 1);
     assert.equal((await open()).revision, revision);
   });
