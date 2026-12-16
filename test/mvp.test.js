@@ -44,14 +44,23 @@ test('A previously entered adjusted gross becomes an override if it differs from
   assert.equal(readCertificateFields({ ...fields, adjusted_gross: '90.00' }).adjusted_gross_overridden, undefined);
 });
 
+const expiryPairs = [
+  ['Verified SWA', 'VSWA as of Expiry'],
+  ['AIR', 'AIR as of Expiry'],
+  ['Time Elapsed & Work Accomplished', 'Statement of Time Elapsed as of Expiry'],
+];
+
 test('Standard checklists start with Letter Request except for BAC documentation', async () => {
   const { checklists } = await loadReferences({});
   assert.equal(checklists.bac.includes('Letter Request'), false);
   for (const type of ['advance', 'progress', 'final', 'retention']) {
     assert.equal(checklists[type][0], 'Letter Request', type);
   }
-  assert.ok(!checklists.progress.includes('VSWA as of Expiry'));
-  const finalProgress = checklists.progress.toSpliced(checklists.progress.indexOf('Verified SWA'), 0, 'VSWA as of Expiry');
+  const finalProgress = [...checklists.progress];
+  for (const [source, expiry] of expiryPairs) {
+    assert.ok(!checklists.progress.includes(expiry));
+    finalProgress.splice(finalProgress.indexOf(source), 0, expiry);
+  }
   assert.deepEqual(checklists.final.slice(0, finalProgress.length), finalProgress);
   assert.equal(checklists.final.length, finalProgress.length + 13);
   assert.deepEqual(checklists.retention, ['Letter Request', 'Certificate of Final Acceptance', 'Warranty Bond']);
@@ -894,11 +903,14 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     const billing = await register('final');
     const path = `/transactions/${billing.id}`;
     const definition = ({ label, field_definitions }) => [label, field_definitions];
-    const verified = progress.checklist.findIndex(item => item.label === 'Verified SWA');
-    assert.deepEqual(billing.checklist.filter(item => item.checklist_group === 'progress').map(definition),
-      progress.checklist.map(definition).toSpliced(verified, 0, ['VSWA as of Expiry', progress.checklist[verified].field_definitions]));
+    const expected = progress.checklist.map(definition);
+    for (const [source, expiry] of expiryPairs) {
+      const index = expected.findIndex(([label]) => label === source);
+      expected.splice(index, 0, [expiry, expected[index][1]]);
+    }
+    assert.deepEqual(billing.checklist.filter(item => item.checklist_group === 'progress').map(definition), expected);
     assert.ok(billing.checklist.every(item => !item.custom && item.state === 'Unchecked'));
-    const completion = billing.checklist.slice(progress.checklist.length + 1);
+    const completion = billing.checklist.slice(expected.length);
     assert.ok(completion.every(item => item.checklist_group === 'completion'));
     const bond = (await register('bac')).checklist.find(item => item.label === 'Performance Security');
     assert.deepEqual(completion.map(item => [item.label, item.field_definitions.map(field => field.key)]), [
@@ -939,6 +951,9 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       date: '2026-11-01', start_date: '2026-10-01', end_date: '2026-10-31', progress: '100.00', amount: '5000.00',
     };
     const entries = [
+      change('AIR as of Expiry', { date: '2026-10-01', progress: '85.25' }),
+      change('Statement of Time Elapsed as of Expiry', { time_elapsed: '100', slippage: '-14.75' }),
+      change('Time Elapsed & Work Accomplished', { time_elapsed: '110', slippage: '0' }),
       change('VSWA as of Expiry', expirySwa),
       change('Verified SWA', verifiedSwa),
       change('AIR', { date: '2026-11-01', progress: '100' }),
@@ -955,6 +970,8 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.deepEqual(saved.amendments, orders);
     assert.equal(saved.project_summary.project_status, 'Complete');
     assert.deepEqual(entries.map(({ id }) => saved.checklist.find(row => row.id === id).document_fields), [
+      { date: '2026-10-01', progress: '85.25' },
+      { time_elapsed: '100', slippage: '-14.75' }, { time_elapsed: '110', slippage: '0' },
       expirySwa, verifiedSwa,
       { date: '2026-11-01', progress: '100.00' }, { date: '2026-11-11' }, warranty,
       { quantity: '1200.125' }, { amount: '1200.50' }, { amount: '45.00' },
@@ -967,20 +984,22 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       billing.checklist.filter(row => !entries.some(entry => entry.id === row.id)).map(row => row.label));
   });
 
-  await t.test('An existing two-tab Final Billing receives the expiry row once without changing Verified SWA', async () => {
+  await t.test('An existing two-tab Final Billing receives the expiry rows once without changing Verified SWA', async () => {
     const { id } = await success('/transactions', post({
       project_id: project.id, type: 'final', obligation_request_reference: 'Prior two-tab checklist',
     }, auditor), 201);
-    await db.pool.query("DELETE FROM checklist_items WHERE transaction_id = $1 AND label = 'VSWA as of Expiry'", [id]);
+    await db.pool.query("DELETE FROM checklist_items WHERE transaction_id = $1 AND label LIKE '%as of Expiry'", [id]);
     await db.pool.query("UPDATE checklist_items SET remarks = 'Original' WHERE transaction_id = $1 AND label = 'Verified SWA'", [id]);
     const open = () => success(`/transactions/${id}`, { cookie: auditor });
     const { checklist, revision } = await open();
     const verified = checklist.findIndex(item => item.label === 'Verified SWA');
+    for (const [source, expiry] of expiryPairs) {
+      const index = checklist.findIndex(item => item.label === source);
+      assert.equal(checklist[index - 1].label, expiry);
+      assert.equal(checklist[index - 1].state, 'N/A');
+      assert.deepEqual(checklist[index - 1].field_definitions, checklist[index].field_definitions);
+    }
     assert.equal(checklist[verified].remarks, 'Original');
-    assert.equal(checklist[verified - 1].label, 'VSWA as of Expiry');
-    assert.equal(checklist[verified - 1].state, 'N/A');
-    assert.deepEqual(checklist[verified - 1].field_definitions, checklist[verified].field_definitions);
-    assert.equal(checklist.filter(item => item.label === 'VSWA as of Expiry').length, 1);
     assert.equal((await open()).revision, revision);
   });
 

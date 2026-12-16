@@ -11,7 +11,12 @@ export function isLetterRequest(label) {
 
 export const performanceSecurityFields = ['effectivity_date', 'surety_name', 'reference', 'includes_after_completion'];
 export const completionCertificateLabel = 'Certificate of Completion/Provisional Acceptance';
-export const expiryLabel = 'VSWA as of Expiry';
+const expiryDocuments = [
+  ['VSWA as of Expiry', 'Verified SWA'],
+  ['AIR as of Expiry', 'AIR'],
+  ['Statement of Time Elapsed as of Expiry', 'Time Elapsed & Work Accomplished'],
+];
+export const expirySources = new Map(expiryDocuments.map(([label, source]) => [label.toLowerCase(), source.toLowerCase()]));
 const completionDocuments = [
   ['Request for Final Inspection', []],
   ['Certificate of Acceptance (End User)', ['date']],
@@ -33,15 +38,15 @@ function standardBillingLabel(item) {
   const label = item.label.trim().toLowerCase();
   // Recognize manually added equivalents on historical checklists.
   if (!item.custom || isLetterRequest(label) || label === certificateOfPaymentLabel.toLowerCase() ||
-      label === expiryLabel.toLowerCase()) return label;
+      expirySources.has(label)) return label;
   return null;
 }
 
 export function missingFinalRequirements(items, labels) {
   const recorded = new Set(items.map(standardBillingLabel));
-  // Two-tab records retain their Progress configuration, adding only the Final-specific requirement.
+  // Two-tab records retain their Progress configuration, adding only the Final-specific requirements.
   if ([...completionFields.keys()].every((label) => recorded.has(label))) {
-    return recorded.has(expiryLabel.toLowerCase()) ? [] : [expiryLabel];
+    return expiryDocuments.map(([label]) => label).filter(label => !recorded.has(label.toLowerCase()));
   }
   return labels.filter((label) => !recorded.has(label.toLowerCase()));
 }
@@ -180,9 +185,11 @@ export async function loadReferences(env = process.env, { bacSource } = {}) {
   }
   const standard = new Set(checklists.progress.map((label) => label.toLowerCase()));
   const extras = checklists.final.filter((label) => !standard.has(label.toLowerCase()) && !completionFields.has(label.toLowerCase()));
-  const finalProgress = [...checklists.progress, ...extras].filter(label => label.toLowerCase() !== expiryLabel.toLowerCase());
-  const verified = finalProgress.findIndex(label => label.toLowerCase() === 'verified swa');
-  finalProgress.splice(verified < 0 ? finalProgress.length : verified, 0, expiryLabel);
+  const finalProgress = [...checklists.progress, ...extras].filter(label => !expirySources.has(label.toLowerCase()));
+  for (const [expiry, source] of expiryDocuments) {
+    const index = finalProgress.findIndex(label => label.toLowerCase() === source.toLowerCase());
+    finalProgress.splice(index < 0 ? finalProgress.length : index, 0, expiry);
+  }
   checklists.final = [...finalProgress, ...completionDocuments.map(([label]) => label)];
   const layout = env.PACCO_SLIP_TEMPLATE_FILE
     ? await readFile(env.PACCO_SLIP_TEMPLATE_FILE, 'utf8')

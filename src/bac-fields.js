@@ -6,7 +6,7 @@ import {
 } from '../public/certificate-of-payment.js';
 import { RequestError } from './database.js';
 import { amount, date, oneOf, text } from './domain.js';
-import { completionFields, expiryLabel, isLetterRequest, performanceSecurityFields } from './references.js';
+import { completionFields, expirySources, isLetterRequest, performanceSecurityFields } from './references.js';
 
 const fields = {
   date: { label: 'Date', kind: 'date' },
@@ -86,7 +86,7 @@ export function checklistFields(type, item) {
   }
   const label = item.label.trim().toLowerCase();
   let keys;
-  if (type === 'final' && label === expiryLabel.toLowerCase()) keys = verifiedSwaFields;
+  if (type === 'final' && expirySources.has(label)) keys = documents.progress.get(expirySources.get(label));
   else if (item.custom) return [];
   else if (type === 'final') keys = completionFields.get(label) ?? documents.progress.get(label);
   else keys = documents[type]?.get(label);
