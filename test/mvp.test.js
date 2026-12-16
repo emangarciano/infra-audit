@@ -50,8 +50,10 @@ test('Standard checklists start with Letter Request except for BAC documentation
   for (const type of ['advance', 'progress', 'final', 'retention']) {
     assert.equal(checklists[type][0], 'Letter Request', type);
   }
-  assert.deepEqual(checklists.final.slice(0, checklists.progress.length), checklists.progress);
-  assert.equal(checklists.final.length, checklists.progress.length + 13);
+  assert.ok(!checklists.progress.includes('VSWA as of Expiry'));
+  const finalProgress = checklists.progress.toSpliced(checklists.progress.indexOf('Verified SWA'), 0, 'VSWA as of Expiry');
+  assert.deepEqual(checklists.final.slice(0, finalProgress.length), finalProgress);
+  assert.equal(checklists.final.length, finalProgress.length + 13);
   assert.deepEqual(checklists.retention, ['Letter Request', 'Certificate of Final Acceptance', 'Warranty Bond']);
 });
 
@@ -880,7 +882,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(reloaded.history.at(-1).details.changes.length, items.length);
   });
 
-  await t.test('Final Billing mirrors Progress Billing and saves Completion fields in one checklist', async () => {
+  await t.test('Final Billing adds VSWA as of Expiry to Progress and saves Completion fields in one checklist', async () => {
     const { id: project_id } = await success('/projects', post({
       reference: 'PW-FINAL', title: 'Final billing fixture', contractor: 'Test contractor', contract_amount: '5000',
     }, auditor), 201);
@@ -892,10 +894,11 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     const billing = await register('final');
     const path = `/transactions/${billing.id}`;
     const definition = ({ label, field_definitions }) => [label, field_definitions];
+    const verified = progress.checklist.findIndex(item => item.label === 'Verified SWA');
     assert.deepEqual(billing.checklist.filter(item => item.checklist_group === 'progress').map(definition),
-      progress.checklist.map(definition));
+      progress.checklist.map(definition).toSpliced(verified, 0, ['VSWA as of Expiry', []]));
     assert.ok(billing.checklist.every(item => !item.custom && item.state === 'Unchecked'));
-    const completion = billing.checklist.slice(progress.checklist.length);
+    const completion = billing.checklist.slice(progress.checklist.length + 1);
     assert.ok(completion.every(item => item.checklist_group === 'completion'));
     const bond = (await register('bac')).checklist.find(item => item.label === 'Performance Security');
     assert.deepEqual(completion.map(item => [item.label, item.field_definitions.map(field => field.key)]), [
@@ -952,6 +955,22 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     const { record: suspended } = await success(`${path}/actions/suspend`, post({ revision: saved.revision }, auditor));
     assert.deepEqual(suspended.history.at(-1).details.slip.items.map(item => item.label),
       billing.checklist.filter(row => !entries.some(entry => entry.id === row.id)).map(row => row.label));
+  });
+
+  await t.test('An existing two-tab Final Billing receives the expiry row once without changing Verified SWA', async () => {
+    const { id } = await success('/transactions', post({
+      project_id: project.id, type: 'final', obligation_request_reference: 'Prior two-tab checklist',
+    }, auditor), 201);
+    await db.pool.query("DELETE FROM checklist_items WHERE transaction_id = $1 AND label = 'VSWA as of Expiry'", [id]);
+    await db.pool.query("UPDATE checklist_items SET remarks = 'Original' WHERE transaction_id = $1 AND label = 'Verified SWA'", [id]);
+    const open = () => success(`/transactions/${id}`, { cookie: auditor });
+    const { checklist, revision } = await open();
+    const verified = checklist.findIndex(item => item.label === 'Verified SWA');
+    assert.equal(checklist[verified].remarks, 'Original');
+    assert.equal(checklist[verified - 1].label, 'VSWA as of Expiry');
+    assert.equal(checklist[verified - 1].state, 'N/A');
+    assert.equal(checklist.filter(item => item.label === 'VSWA as of Expiry').length, 1);
+    assert.equal((await open()).revision, revision);
   });
 
   await t.test('Opening an older Final Billing concurrently adds each missing requirement once and preserves evidence', async () => {
