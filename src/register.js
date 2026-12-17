@@ -12,6 +12,7 @@ import {
   completionCertificateLabel, groupBacChecklist, groupFinalChecklist, isLetterRequest, letterRequestLabel,
   missingFinalRequirements, renderSlip, retiredRetentionRequest,
 } from './references.js';
+import { transmittalData } from './transmittal.js';
 
 const txColumns = `
   t.id, t.project_id, p.title AS project, p.reference AS project_reference, t.type, t.reference,
@@ -590,6 +591,18 @@ export async function actOnTransaction(client, user, transactionId, kind, body, 
   });
   await incrementRevision(client, transactionId);
   return { record: await readTransaction(client, user, transactionId, references), event_id: eventId };
+}
+
+export async function readTransmittal(client, transactionId, revision) {
+  await client.query('SELECT id FROM transactions WHERE id = $1 FOR SHARE', [transactionId]);
+  const record = await findTransaction(client, transactionId);
+  if (record.type !== 'bac' || record.status !== 'Audited' || record.voided) {
+    throw new RequestError(409, 'Only audited, non-voided BAC documentation can be transmitted.');
+  }
+  requireRevision(record.revision, revision);
+  const { rows: [project] } = await client.query(
+    `SELECT ${projectColumns} FROM ${projectTables} WHERE p.id = $1`, [record.project_id]);
+  return transmittalData(record, project, groupBacChecklist(await checklist(client, record)));
 }
 
 export async function readSlip(client, transactionId, eventId) {

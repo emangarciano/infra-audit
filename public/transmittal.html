@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Letter of Transmittal · PACCO</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/transmittal.css">
+  <script type="module" src="/transmittal.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="header-inner">
+      <div class="brand"><strong>PACCO</strong><span>Letter of Transmittal</span></div>
+      <div class="actions" id="controls" hidden>
+        <button id="edit">Edit details</button>
+        <button id="print">Print / Save PDF</button>
+      </div>
+    </div>
+  </header>
+  <p id="status" role="status" class="panel">Loading BAC documentation…</p>
+  <form class="panel stack" hidden>
+    <div class="page-heading"><div><h1>Transmittal details</h1><p data-field="project"></p></div></div>
+    <div class="grid">
+      <label>Date<input name="date" type="date" required min="0001-01-01" max="9999-12-31"></label>
+      <label>Mode of procurement<select name="mode" required>
+        <option>Public Bidding</option><option>Negotiated Procurement</option>
+      </select></label>
+    </div>
+    <label>Approved budget (₱)<input name="budget" inputmode="decimal" maxlength="23" required></label>
+    <p id="budget-help">If ABC has no saved amount, enter the approved budget for this letter.</p>
+    <div class="grid">
+      <label>Addressee<input name="addressee" required maxlength="100"></label>
+      <label>Addressee’s title<input name="title" value="State Auditor IV" required maxlength="100"></label>
+    </div>
+    <label>Office<input name="office" value="Commission on Audit" required maxlength="120"></label>
+    <div class="grid">
+      <label>Prepared by<input name="preparer" required maxlength="100"></label>
+      <label>Preparer’s title<input name="preparerTitle" required maxlength="100"></label>
+    </div>
+    <div class="grid">
+      <label>Noted by<input name="noted" required maxlength="100"></label>
+      <label>Signatory’s title<input name="notedTitle" value="Provincial Accountant" required maxlength="100"></label>
+    </div>
+    <p>Names, titles, office and date are remembered for your account in this browser. Check the date before each print.</p>
+    <div class="actions"><button class="primary" type="submit">Generate transmittal</button>
+      <button type="button" id="cancel">Cancel</button></div>
+  </form>
+  <main hidden>
+    <article>
+      <div class="heading">Republic of the Philippines<br>Provincial Government of Palawan<br>
+        PROVINCIAL ACCOUNTANT'S OFFICE<br><strong>Letter of Transmittal</strong></div>
+      <div class="date">Date: <strong data-field="date"></strong></div>
+      <div><strong data-field="addressee"></strong><br><span data-field="title"></span><br><span data-field="office"></span></div>
+      <p class="intro">Pursuant to and in accordance with the provisions of COA circular No. 2009-001, we are forwarding herewith all the necessary documents (outlined in the attached Checklist) relative to the procurement of Infrastructure Projects:</p>
+      <div class="details">
+        <div>Project Name: <span data-field="project"></span></div>
+        <div>Project Ref. No.: <span data-field="reference"></span></div>
+        <div>Location: <span data-field="location"></span></div>
+        <div>Approved Budget: <span data-field="budget"></span></div>
+        <div>Amount of Contract: <span data-field="amount"></span></div>
+        <div>Contractor: <span data-field="contractor"></span></div>
+        <div>Contract Time: <span data-field="duration"></span></div>
+        <div class="mode">Mode of Procurement: [ <span data-field="public"></span> ] Public Bidding &nbsp; [ <span data-field="negotiated"></span> ] Negotiated Procurement</div>
+      </div>
+      <table>
+        <colgroup><col class="number"><col><col class="mark"><col class="mark"><col class="remarks"></colgroup>
+        <thead><tr><th rowspan="2">No.</th><th rowspan="2">DOCUMENTARY REQUIREMENTS</th>
+          <th colspan="2">COMPLIANCE</th><th rowspan="2">REMARKS</th></tr>
+          <tr><th>YES</th><th>NO</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <footer>
+        <div>Prepared by:<strong data-field="preparer"></strong><span data-field="preparerTitle"></span></div>
+        <div>Noted:<strong data-field="noted"></strong><span data-field="notedTitle"></span></div>
+      </footer>
+    </article>
+  </main>
+</body>
+</html>

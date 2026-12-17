@@ -50,6 +50,7 @@ const verifiedSwaFields = ['date', 'start_date', 'end_date', 'progress', 'amount
 
 const documents = {
   bac: new Map([
+    ['abc', ['amount']],
     ['obr', ['reference_number', 'amount']],
     ['notice of award', ['issue_date', 'received_date', 'amount']],
     ['performance security', performanceSecurityFields],

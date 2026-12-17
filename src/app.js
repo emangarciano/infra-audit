@@ -6,7 +6,7 @@ import { RequestError } from './database.js';
 import { amount, amountForCopy, auditRoles, id, oneOf, registerRoles, roles } from './domain.js';
 import {
   actOnTransaction, addTransactionAmendment, correctProject, correctTransaction, createProject, createTransaction,
-  listContractors, listProjects, listTransactions, lookups, readProject, readSlip, readTransaction, saveChecklist,
+  listContractors, listProjects, listTransactions, lookups, readProject, readSlip, readTransaction, readTransmittal, saveChecklist,
 } from './register.js';
 
 export const policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -140,6 +140,11 @@ export function createApp(database, references, { origin, preview, serveStatic =
     const actions = user.role === 'intake' ? ['resubmit'] : ['start', 'suspend', 'resubmit', 'resume', 'certify', 'void'];
     if (!actions.includes(req.params.kind)) throw new RequestError(403, 'Your role cannot record this action.');
     return actOnTransaction(client, user, id(req.params.id), req.params.kind, payload(req), references);
+  }));
+  app.get('/api/transactions/:id/transmittal', handle(auditRoles, async (client, user, req) => {
+    requireExpectedAccount(user, req.query.account_id);
+    const data = await readTransmittal(client, id(req.params.id), req.query.revision);
+    return { ...data, accountId: user.id };
   }));
   app.get('/api/transactions/:id/slips/:eventId', handle(auditRoles, (client, _user, req) =>
     readSlip(client, id(req.params.id), req.params.eventId)));

@@ -486,6 +486,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       { key: 'amount', label: 'Amount (₱)', kind: 'amount' },
     ]);
     const values = {
+      ABC: { amount: '15000000.00' },
       OBR: { reference_number: '0007-2026', amount: '2500.50' },
       'Notice of Award': { issue_date: '2026-11-01', received_date: '2026-11-02', amount: '1234.50' },
       'Performance Security': {
@@ -497,7 +498,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       "Contractor's All Risk Insurance (CARI)": { effectivity_date: '2026-11-05', surety_name: 'Test Insurer' },
     };
     const documents = bac.checklist.filter((item) => item.field_definitions.length);
-    assert.equal(documents.length, 6);
+    assert.equal(documents.length, 7);
     const items = documents.map((item) => {
       assert.deepEqual(item.field_definitions.map(({ key }) => key), Object.keys(values[item.label]));
       return { id: item.id, state: item.state, document_fields: values[item.label] };
@@ -519,7 +520,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       assert.deepEqual(item.document_fields, values[item.label]);
     }
     const { changes } = saved.history.at(-1).details;
-    assert.equal(changes.length, 6);
+    assert.equal(changes.length, 7);
     assert.deepEqual(changes.find(({ after }) => after.label === 'OBR').after.document_fields, values.OBR);
     assert.equal(changes.find(({ after }) => after.label === 'Performance Security')
       .after.document_fields.includes_after_completion, false);
@@ -536,6 +537,65 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(invalidDuration.status, 400);
     const unchanged = await success(`${path}/checklist`, patch({ revision: saved.revision, items }, otherAuditor));
     assert.equal(unchanged.revision, saved.revision);
+  });
+
+  await t.test('Transmittals read only saved, audited BAC records and enforce access', async () => {
+    const project = await success('/projects', post({
+      title: 'School improvement', reference: 'COA-001', municipality: 'Aborlan',
+      contractor: 'Test contractor', contract_amount: '123.00',
+    }, auditor), 201);
+    for (const type of ['advance', 'bac']) {
+      const { id } = await success('/transactions', post({ project_id: project.id, type }, auditor), 201);
+      const path = `/transactions/${id}`;
+      const record = await success(path, { cookie: auditor });
+      const endpoint = `${path}/transmittal`;
+      assert.equal((await request(endpoint + '?revision=' + record.revision, { cookie: auditor })).status, 409);
+      const documents = {
+        ABC: { amount: '10000' },
+        'Duly notarized contract': { amount: '9900', duration: '90', issue_date: '2026-10-07' },
+        'Notice of Award': { issue_date: '2026-10-05', received_date: '2026-10-06' },
+        OBR: { reference_number: '000123' },
+        'Performance Security': { effectivity_date: '2026-10-06' },
+        "Contractor's All Risk Insurance (CARI)": { effectivity_date: '2026-10-13' },
+        'Notice to Proceed': { issue_date: '2026-10-08', received_date: '2026-10-12' },
+      };
+      const items = record.checklist.map(({ id, label }) => ({
+        id, state: label === 'PR' ? 'N/A' : label === 'DUPA' ? 'Unchecked' : 'Checked',
+        document_fields: documents[label],
+      }));
+      const saved = await success(path + '/checklist', patch({ revision: record.revision, items }, auditor));
+      const { record: audited } = await success(path + '/actions/certify', post({
+        revision: saved.revision, justification: 'Test case',
+      }, auditor));
+      const url = endpoint + '?revision=' + audited.revision;
+      if (type !== 'bac') {
+        assert.equal((await request(url, { cookie: auditor })).status, 409);
+        continue;
+      }
+      for (const cookie of [intake, admin]) assert.equal((await request(url, { cookie })).status, 403);
+      assert.equal((await request(url)).status, 401);
+      assert.equal((await request(url + '&account_id=' + credentials['auditor-b'], { cookie: auditor })).status, 403);
+      assert.equal((await request(endpoint + '?revision=' + saved.revision, { cookie: auditor })).status, 409);
+      const letter = await success(url, { cookie: supervisor });
+      assert.equal(letter.project, 'School improvement');
+      assert.equal(letter.reference, 'COA-001');
+      assert.equal(letter.location, 'Aborlan');
+      assert.equal(letter.budget, '10000.00');
+      assert.equal(letter.amount, '9900.00');
+      assert.equal(letter.duration, '90 CD');
+      assert.equal(letter.rows.length, 27);
+      assert.deepEqual(letter.rows.slice(20, 26).map(row => row.remarks), [
+        '10/05/26 <> 10/06/26', '000123', '10/06/26', '10/13/26', '10/07/26', '10/08/26 <> 10/12/26',
+      ]);
+      assert.equal(letter.rows[2].remarks, 'N/A');
+      assert.equal(letter.rows[5].state, 'No');
+      assert.equal(letter.rows.filter(row => row.state === 'Yes').length, 25);
+      assert.deepEqual(await success(path, { cookie: auditor }), audited);
+      const { record: voided } = await success(path + '/actions/void', post({
+        revision: audited.revision, remarks: 'Test duplicate',
+      }, auditor));
+      assert.equal((await request(endpoint + '?revision=' + voided.revision, { cookie: auditor })).status, 409);
+    }
   });
 
   await t.test('Project amendments enforce order types and update the running contract details', async () => {

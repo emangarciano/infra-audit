@@ -66,6 +66,14 @@ Set `PACCO_CHECKLIST_FILE` to a local JSON file that maps transaction types to a
 
 Set `PACCO_SLIP_TEMPLATE_FILE` to a local HTML template prepared from the approved specimen. Use `{{requirements}}` for the item list and place `{{project}}`, `{{projectreference}}`, `{{transaction}}`, `{{type}}`, `{{date}}`, `{{issuer}}`, and `{{remarks}}` wherever the form calls for those values. Include print styles in the template so the saved slip retains its layout. Open a slip from audit history and use the browser's Print command.
 
+### BAC letter of transmittal
+
+Auditors and supervisors can select **Print transmittal** on a saved, non-voided BAC transaction after **Mark Audited**. Review the date, procurement mode, addressee, office and signatories, then choose **Generate transmittal** and **Print / Save PDF**. Use A4 portrait with browser headers and footers off. The form remembers details per account and transaction in this browser. New transactions reuse the last names, titles, office and date.
+
+The letter uses the current saved project and BAC checklist. Save a PDF for an exact copy. Generating the letter makes no database changes. Enter the approved budget under **ABC → Add details** or enter it for this letter when ABC has no amount. The BAC contract amount and duration take precedence over project values. The OBR reference takes precedence over the transaction's obligation request reference.
+
+The 27 COA rows represent standard checklist items. For grouped rows, any unchecked applicable item gives **NO**. All applicable items must be checked for **YES**. A wholly inapplicable group shows **N/A** in Remarks. Missing mappings leave the mark blank. Check the grouped rows before printing, particularly the financial and technical components and the post-qualification requirements (latest income tax return, SEC/DTI/CDA and business permit).
+
 ## Backup and restore
 
 Install PostgreSQL client tools whose major version supports the server. Run the commands as the designated administrator using the app database connection settings.

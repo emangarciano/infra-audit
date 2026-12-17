@@ -1723,6 +1723,7 @@ function transactionActions(record) {
     if (record.status === 'Pending') actions.push(['start', 'Start Audit']);
     if (record.status === 'Under Audit') actions.push(['suspend', 'Suspend', 'outline'], ['certify', 'Mark Audited', 'outline']);
     if (record.status === 'Resubmitted') actions.push(['resume', 'Resume Audit']);
+    if (record.type === 'bac' && record.status === 'Audited') actions.push(['transmittal', 'Print transmittal']);
     actions.push(['void', 'Void', 'danger']);
   }
   return actions.map(([value, label, style = 'primary']) => `<button class="${style}" data-action="${value}" type="button">${label}</button>`).join('');
@@ -2099,6 +2100,9 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
   actionButtons.forEach((button) => button.addEventListener('click', () => {
     if (draft) {
       showNotice('Save your checklist edits before recording an action.', true);
+    } else if (button.dataset.action === 'transmittal') {
+      const query = new URLSearchParams({ id: record.id, revision: record.revision, account_id: accountId });
+      window.open(`/transmittal.html?${query}`, '_blank', 'noopener');
     } else {
       openAction(record, button.dataset.action, button.textContent);
     }
