@@ -70,6 +70,8 @@ Set `PACCO_SLIP_TEMPLATE_FILE` to a local HTML template prepared from the approv
 
 Auditors and supervisors can select **Print transmittal** on a saved, non-voided BAC transaction after **Mark Audited**. Review the date, procurement mode, addressee, office and signatories, then choose **Generate transmittal** and **Print / Save PDF**. Use A4 portrait with browser headers and footers off. The form remembers details per account and transaction in this browser. New transactions reuse the last names, titles, office and date.
 
+Page 2 is **Annex A**. It lists the full document names from the Technical, Financial and Others tabs in checklist order, including custom items and items marked N/A or unchecked. The bidder and reference come from the same project as the letter.
+
 The letter uses the current saved project and BAC checklist. Save a PDF for an exact copy. Generating the letter makes no database changes. Enter the approved budget under **ABC → Add details** or enter it for this letter when ABC has no amount. The BAC contract amount and duration take precedence over project values. The OBR reference takes precedence over the transaction's obligation request reference.
 
 The 27 COA rows represent standard checklist items. For grouped rows, any unchecked applicable item gives **NO**. All applicable items must be checked for **YES**. A wholly inapplicable group shows **N/A** in Remarks. Missing mappings leave the mark blank. Check the grouped rows before printing, particularly the financial and technical components and the post-qualification requirements (latest income tax return, SEC/DTI/CDA and business permit).

@@ -563,7 +563,9 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
         id, state: label === 'PR' ? 'N/A' : label === 'DUPA' ? 'Unchecked' : 'Checked',
         document_fields: documents[label],
       }));
-      const saved = await success(path + '/checklist', patch({ revision: record.revision, items }, auditor));
+      const saved = await success(path + '/checklist', patch({
+        revision: record.revision, items, new_label: type === 'bac' ? 'Additional BAC document' : undefined,
+      }, auditor));
       const { record: audited } = await success(path + '/actions/certify', post({
         revision: saved.revision, justification: 'Test case',
       }, auditor));
@@ -583,6 +585,15 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       assert.equal(letter.budget, '10000.00');
       assert.equal(letter.amount, '9900.00');
       assert.equal(letter.duration, '90 CD');
+      assert.equal(letter.contractor, 'Test contractor');
+      assert.deepEqual(Object.keys(letter.annex), ['technical', 'financial', 'others']);
+      for (const [group, labels] of Object.entries(letter.annex)) {
+        const expected = audited.checklist.filter(item => item.checklist_group === group);
+        assert.deepEqual(labels, expected.map(item => item.label));
+      }
+      assert.equal(letter.annex.technical[0], philgepsCertificate);
+      assert.equal(letter.annex.financial[0], 'Financial Bid Form');
+      assert.equal(letter.annex.others.at(-1), 'Additional BAC document');
       assert.equal(letter.rows.length, 27);
       assert.deepEqual(letter.rows.slice(20, 26).map(row => row.remarks), [
         '10/05/26 <> 10/06/26', '000123', '10/06/26', '10/13/26', '10/07/26', '10/08/26 <> 10/12/26',

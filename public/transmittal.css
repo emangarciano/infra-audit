@@ -1,6 +1,6 @@
 form, #status { max-width: 42rem; margin: 1rem auto; overflow-wrap: anywhere; }
 #controls { margin-left: auto; }
-main {
+.sheet {
   width: 187mm; height: 271mm; margin: 1rem auto; box-sizing: content-box;
   padding: 13mm 11.5mm; background: white; box-shadow: 0 2px 12px #0002;
 }
@@ -28,9 +28,20 @@ tbody tr:nth-child(7), tbody tr:nth-child(14), tbody tr:nth-child(16) { height: 
 footer { display: grid; grid-template-columns: 63% 35%; gap: 2%; margin: 4mm 0 0 4%; }
 footer strong { display: block; margin-top: 16mm; }
 strong[data-field]:not([data-field="date"]) { text-transform: uppercase; }
+.annex { font: 11pt/1.35 Calibri, Carlito, Arial, sans-serif; padding: 6mm; }
+.annex h1 { font-size: 15pt; }
+.annex h1, .annex p { text-align: center; }
+.annex p, .annex dt, .annex h2 { font-size: inherit; font-weight: bold; color: inherit; }
+.annex dl { display: grid; grid-template-columns: 22mm 1fr; margin: 6mm 0; }
+.annex dd { margin: 0; }
+.annex ol { margin: 1.5mm 0 0; padding-left: 22mm; }
+.annex li { padding-left: 1.5mm; }
+.annex h2 { margin-top: 5mm; }
+.annex :is(h1, p, dt, h2, li) { text-transform: uppercase; }
 @page { size: A4 portrait; margin: 13mm 11.5mm; }
 @media print {
   :root { background: white; }
   header, #status, form { display: none !important; }
-  main { margin: 0; padding: 0; box-shadow: none; }
+  .sheet + .sheet { break-before: page; }
+  .sheet { margin: 0; padding: 0; box-shadow: none; }
 }

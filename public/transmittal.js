@@ -3,7 +3,7 @@ import { formatGroupedNumber } from './grouped-number.js';
 
 const form = document.querySelector('form');
 const status = document.querySelector('#status');
-const page = document.querySelector('main');
+const preview = document.querySelector('main');
 const controls = document.querySelector('#controls');
 const query = new URLSearchParams(location.search);
 const id = query.get('id');
@@ -49,22 +49,38 @@ function render(data, details) {
       row.insertCell().textContent = value;
     }
   });
+  for (const list of preview.querySelectorAll('ol[data-group]')) {
+    list.replaceChildren(...data.annex[list.dataset.group].map(label => {
+      const item = document.createElement('li');
+      item.textContent = label;
+      return item;
+    }));
+  }
   form.hidden = true;
-  page.hidden = controls.hidden = false;
-  fitPage();
+  preview.hidden = controls.hidden = false;
+  fitPages();
   document.querySelector('#print').focus();
 }
 
-// Re-measure after wrapping long project names and references, including in print mode.
-function fitPage() {
-  if (page.hidden) return;
-  const letter = page.querySelector('article');
-  letter.style.zoom = 1;
-  const available = page.clientHeight - 2 * parseFloat(getComputedStyle(page).paddingTop) - 4;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const height = letter.getBoundingClientRect().height;
-    if (height <= available) break;
-    letter.style.zoom = Number(letter.style.zoom) * available / height;
+// Measure each sheet separately so a long list never changes the letter's scale.
+function fitPages() {
+  if (preview.hidden) return;
+  for (const sheet of preview.querySelectorAll('.sheet')) {
+    const content = sheet.querySelector('article');
+    content.style.zoom = 1;
+    const available = sheet.clientHeight - 2 * parseFloat(getComputedStyle(sheet).paddingTop) - 4;
+    if (content.getBoundingClientRect().height <= available) continue;
+
+    // Wrapping changes with zoom. Find the largest scale that fits within 1%.
+    let low = 0;
+    let high = 1;
+    while (high - low > 0.01) {
+      const scale = (low + high) / 2;
+      content.style.zoom = scale;
+      if (content.getBoundingClientRect().height <= available) low = scale;
+      else high = scale;
+    }
+    content.style.zoom = low;
   }
 }
 
@@ -127,9 +143,9 @@ async function setup() {
 document.querySelector('#cancel').addEventListener('click', () => window.close());
 document.querySelector('#print').addEventListener('click', () => window.print());
 document.querySelector('#edit').addEventListener('click', () => {
-  page.hidden = controls.hidden = true;
+  preview.hidden = controls.hidden = true;
   form.hidden = false;
   form.elements.date.focus();
 });
-window.addEventListener('beforeprint', fitPage);
+window.addEventListener('beforeprint', fitPages);
 setup().catch(error => message(error.message));

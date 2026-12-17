@@ -47,34 +47,52 @@
       <button type="button" id="cancel">Cancel</button></div>
   </form>
   <main hidden>
-    <article>
-      <div class="heading">Republic of the Philippines<br>Provincial Government of Palawan<br>
-        PROVINCIAL ACCOUNTANT'S OFFICE<br><strong>Letter of Transmittal</strong></div>
-      <div class="date">Date: <strong data-field="date"></strong></div>
-      <div><strong data-field="addressee"></strong><br><span data-field="title"></span><br><span data-field="office"></span></div>
-      <p class="intro">Pursuant to and in accordance with the provisions of COA circular No. 2009-001, we are forwarding herewith all the necessary documents (outlined in the attached Checklist) relative to the procurement of Infrastructure Projects:</p>
-      <div class="details">
-        <div>Project Name: <span data-field="project"></span></div>
-        <div>Project Ref. No.: <span data-field="reference"></span></div>
-        <div>Location: <span data-field="location"></span></div>
-        <div>Approved Budget: <span data-field="budget"></span></div>
-        <div>Amount of Contract: <span data-field="amount"></span></div>
-        <div>Contractor: <span data-field="contractor"></span></div>
-        <div>Contract Time: <span data-field="duration"></span></div>
-        <div class="mode">Mode of Procurement: [ <span data-field="public"></span> ] Public Bidding &nbsp; [ <span data-field="negotiated"></span> ] Negotiated Procurement</div>
-      </div>
-      <table>
-        <colgroup><col class="number"><col><col class="mark"><col class="mark"><col class="remarks"></colgroup>
-        <thead><tr><th rowspan="2">No.</th><th rowspan="2">DOCUMENTARY REQUIREMENTS</th>
-          <th colspan="2">COMPLIANCE</th><th rowspan="2">REMARKS</th></tr>
-          <tr><th>YES</th><th>NO</th></tr></thead>
-        <tbody></tbody>
-      </table>
-      <footer>
-        <div>Prepared by:<strong data-field="preparer"></strong><span data-field="preparerTitle"></span></div>
-        <div>Noted:<strong data-field="noted"></strong><span data-field="notedTitle"></span></div>
-      </footer>
-    </article>
+    <div class="sheet">
+      <article>
+        <div class="heading">Republic of the Philippines<br>Provincial Government of Palawan<br>
+          PROVINCIAL ACCOUNTANT'S OFFICE<br><strong>Letter of Transmittal</strong></div>
+        <div class="date">Date: <strong data-field="date"></strong></div>
+        <div><strong data-field="addressee"></strong><br><span data-field="title"></span><br><span data-field="office"></span></div>
+        <p class="intro">Pursuant to and in accordance with the provisions of COA circular No. 2009-001, we are forwarding herewith all the necessary documents (outlined in the attached Checklist) relative to the procurement of Infrastructure Projects:</p>
+        <div class="details">
+          <div>Project Name: <span data-field="project"></span></div>
+          <div>Project Ref. No.: <span data-field="reference"></span></div>
+          <div>Location: <span data-field="location"></span></div>
+          <div>Approved Budget: <span data-field="budget"></span></div>
+          <div>Amount of Contract: <span data-field="amount"></span></div>
+          <div>Contractor: <span data-field="contractor"></span></div>
+          <div>Contract Time: <span data-field="duration"></span></div>
+          <div class="mode">Mode of Procurement: [ <span data-field="public"></span> ] Public Bidding &nbsp; [ <span data-field="negotiated"></span> ] Negotiated Procurement</div>
+        </div>
+        <table>
+          <colgroup><col class="number"><col><col class="mark"><col class="mark"><col class="remarks"></colgroup>
+          <thead><tr><th rowspan="2">No.</th><th rowspan="2">DOCUMENTARY REQUIREMENTS</th>
+            <th colspan="2">COMPLIANCE</th><th rowspan="2">REMARKS</th></tr>
+            <tr><th>YES</th><th>NO</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <footer>
+          <div>Prepared by:<strong data-field="preparer"></strong><span data-field="preparerTitle"></span></div>
+          <div>Noted:<strong data-field="noted"></strong><span data-field="notedTitle"></span></div>
+        </footer>
+      </article>
+    </div>
+    <div class="sheet">
+      <article class="annex">
+        <h1>Annex A</h1>
+        <p>Technical &amp; Financial Proposals and Post-Qualification Requirements</p>
+        <dl>
+          <dt>Bidder:</dt><dd data-field="contractor"></dd>
+          <dt>Ref #:</dt><dd data-field="reference"></dd>
+        </dl>
+        <h2>1. Technical Component</h2>
+        <ol data-group="technical"></ol>
+        <h2>2. Financial Component</h2>
+        <ol data-group="financial"></ol>
+        <h2>3. Other Requirements</h2>
+        <ol data-group="others"></ol>
+      </article>
+    </div>
   </main>
 </body>
 </html>

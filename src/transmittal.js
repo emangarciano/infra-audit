@@ -34,6 +34,10 @@ export function transmittalData(record, project, items) {
     return { label, state, remarks: state === 'N/A' ? 'N/A' : remarks };
   }
 
+  const annex = { technical: [], financial: [], others: [] };
+  for (const item of items) {
+    annex[item.checklist_group]?.push(item.label);
+  }
   const duration = fields(contract).duration ?? project.contract_duration;
   return {
     project: project.title,
@@ -43,6 +47,7 @@ export function transmittalData(record, project, items) {
     amount: fields(contract).amount ?? project.contract_amount,
     contractor: project.contractor,
     duration: duration && /^[\d,.]+$/.test(duration) ? duration + ' CD' : duration,
+    annex,
     rows: [
       row('Annual Procurement Plan/Supplemental Procurement Plan', ['APP/SPP']),
       row('Financial Plan/Approved Budget for the Contract', ['ABC']),
