@@ -2,7 +2,7 @@ import { parseGroupedNumber } from '../public/grouped-number.js';
 import { parseProgressPercentage } from '../public/progress-percentage.js';
 import {
   applyCertificateAmounts, certificateCalculatedFields, certificateOfPaymentLabel,
-  certificateOverrideAmountOptions, certificateOverrideKey, readCertificateFields,
+  certificateOverrideAmountOptions, certificateOverrideKey, paymentNAKey, readCertificateFields,
 } from '../public/certificate-of-payment.js';
 import { RequestError } from './database.js';
 import { amount, date, oneOf, text } from './domain.js';
@@ -93,7 +93,7 @@ export function checklistFields(type, item) {
 export function checklistItemDetails(type, item) {
   const field_definitions = checklistFields(type, item);
   const document_fields = field_definitions.some(({ computed }) => computed)
-    ? readCertificateFields(item.document_fields) : item.document_fields;
+    ? readCertificateFields(item.document_fields, type) : item.document_fields;
   return { ...item, field_definitions, document_fields };
 }
 
@@ -121,14 +121,15 @@ const validate = {
   boolean: (value, label) => value === null ? null : oneOf(value, [true, false], label),
 };
 
-export function updateDocumentFields(current, input, definitions) {
+export function updateDocumentFields(current, input, definitions, type) {
   if (input === undefined) return current;
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new RequestError(400, 'Document fields must be an object.');
   }
   const computedFields = definitions.filter(({ computed }) => computed);
   const overrideKeys = computedFields.map(({ key }) => certificateOverrideKey(key));
-  const updated = computedFields.length ? readCertificateFields(current) : { ...current };
+  const naKeys = computedFields.length ? definitions.map(({ key }) => paymentNAKey(key)) : [];
+  const updated = computedFields.length ? readCertificateFields(current, type) : { ...current };
   for (const key of overrideKeys) {
     if (!Object.hasOwn(input, key)) continue;
     if (oneOf(input[key], [true, false], 'Calculation override')) updated[key] = true;
@@ -136,6 +137,10 @@ export function updateDocumentFields(current, input, definitions) {
   }
   for (const [key, value] of Object.entries(input)) {
     if (overrideKeys.includes(key)) continue;
+    if (naKeys.includes(key)) {
+      updated[key] = oneOf(value, [true, false], 'Payment field N/A');
+      continue;
+    }
     const definition = definitions.find((field) => field.key === key);
     if (!definition) throw new RequestError(400, 'Unexpected field for this checklist item.');
     if (definition.computed && !updated[certificateOverrideKey(key)]) continue;

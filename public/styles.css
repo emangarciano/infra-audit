@@ -400,6 +400,8 @@ dialog .voucher-amounts > :last-child { border-top: 1px solid var(--line); paddi
   display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; gap: .5rem;
 }
 .certificate-field-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .375rem; }
+.payment-na { display: inline-flex; align-items: center; gap: .25rem; white-space: nowrap; font-size: .8125rem; }
+.payment-na input { width: 1rem; height: 1rem; min-height: 0; margin: 0; padding: 0; }
 .certificate-field-control { display: grid; grid-template-columns: minmax(0, 1fr) 1.875rem; gap: .25rem; }
 .certificate-field-control input { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .certificate-override {

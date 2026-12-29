@@ -185,8 +185,8 @@ function projectDeadline(receivedDate, duration) {
 }
 
 function firstVoucher(certificates) {
-  for (const { document_fields } of certificates) {
-    const voucher = certificateVoucher(document_fields);
+  for (const { document_fields, type } of certificates) {
+    const voucher = certificateVoucher(document_fields, type);
     if (voucher) return voucher;
   }
   return null;
@@ -194,7 +194,7 @@ function firstVoucher(certificates) {
 
 async function readProjectVoucher(client, projectId) {
   const { rows } = await client.query(`
-    SELECT c.document_fields
+    SELECT c.document_fields, t.type
     FROM transactions t
     JOIN audit_events r ON r.transaction_id = t.id AND r.kind = 'register'
     JOIN checklist_items c ON c.transaction_id = t.id
@@ -403,11 +403,11 @@ export async function readTransaction(client, user, transactionId) {
   const billing = record.type === 'progress' || record.type === 'final';
   const certificates = billing ? items.filter(isPaymentCertificate) : [];
   const certificate = certificates.find(({ custom }) => !custom) ?? certificates[0];
-  const voucher = firstVoucher(certificates.filter(({ state }) => state !== 'N/A'));
+  const voucher = firstVoucher(certificates.filter(({ state }) => state !== 'N/A').map((item) => ({ ...item, type: record.type })));
   const payment = record.type === 'bac' ? undefined : {
     certificate_id: billing ? certificate?.id ?? null : undefined,
     field_definitions: paymentFieldDefinitions,
-    document_fields: readCertificateFields(billing ? certificate?.document_fields ?? {} : payment_fields),
+    document_fields: readCertificateFields(billing ? certificate?.document_fields ?? {} : payment_fields, record.type),
   };
   return { ...record, history, project_summary, amendments, voucher, payment,
     checklist: orderedItems.map((item) => checklistItemDetails(record.type, item)) };
@@ -470,7 +470,7 @@ export async function saveChecklist(client, user, transactionId, body) {
     if (record.type !== 'advance' && record.type !== 'retention') {
       throw new RequestError(400, 'Separate payment fields are available for Advance Payment and Retention Claim.');
     }
-    const documentFields = updateDocumentFields(record.payment_fields, body.payment_fields, paymentFieldDefinitions);
+    const documentFields = updateDocumentFields(record.payment_fields, body.payment_fields, paymentFieldDefinitions, record.type);
     if (JSON.stringify(record.payment_fields) !== JSON.stringify(documentFields)) {
       await client.query('UPDATE transactions SET payment_fields = $2 WHERE id = $1', [transactionId, documentFields]);
       changes.push({
@@ -486,7 +486,7 @@ export async function saveChecklist(client, user, transactionId, body) {
     stored.delete(item.id);
     const state = oneOf(entry.state, checklistStates, 'Checklist state');
     const remarks = entry.remarks === item.remarks ? item.remarks : text(entry.remarks, 'Checklist remarks');
-    const documentFields = updateDocumentFields(item.document_fields, entry.document_fields, checklistFields(record.type, item));
+    const documentFields = updateDocumentFields(item.document_fields, entry.document_fields, checklistFields(record.type, item), record.type);
     const reasons = Object.hasOwn(entry, 'compliance_reasons') ? entry.compliance_reasons : item.compliance_reasons;
     if (!Array.isArray(reasons) || reasons.some((reason) => !complianceReasons.includes(reason))) {
       throw new RequestError(400, 'Select valid Needing compliance reasons.');

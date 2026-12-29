@@ -1,4 +1,4 @@
-import { applyCertificateAmounts, certificateOverrideKey } from './certificate-of-payment.js';
+import { applyCertificateAmounts, certificateOverrideKey, paymentNAKey } from './certificate-of-payment.js';
 
 export function checklistDraftStore(accountId, transactionId) {
   const key = `pacco:checklist-draft:${accountId}:${transactionId}`;
@@ -59,6 +59,11 @@ export function documentFieldEdits(item, documentFields) {
     }
     return value === saved ? [] : [[key, value]];
   });
+  for (const { key } of item.field_definitions) {
+    const marker = paymentNAKey(key);
+    const checked = documentFields[marker] === true;
+    if (checked !== (item.document_fields[marker] === true)) fields.push([marker, checked]);
+  }
   return fields.length ? Object.fromEntries(fields) : undefined;
 }
 

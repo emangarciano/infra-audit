@@ -3,7 +3,7 @@ import { formatGroupedNumber, parseGroupedNumber } from './grouped-number.js';
 import { parseProgressPercentage } from './progress-percentage.js';
 import { complianceDescription, complianceReasons, documentComplianceHistory } from './checklist-compliance.js';
 import { applyChecklistEdits, checklistDraftStore, checklistItemEdit, checklistSaveItems, documentFieldEdits } from './checklist-draft.js';
-import { applyCertificateAmounts, certificateOverrideAmountOptions, certificateOverrideKey } from './certificate-of-payment.js';
+import { applyCertificateAmounts, certificateOverrideAmountOptions, certificateOverrideKey, paymentNAKey } from './certificate-of-payment.js';
 
 const screen = document.querySelector('#screen');
 const toast = document.querySelector('#toast');
@@ -1200,17 +1200,20 @@ function certificateFields(item, values, { prefix = 'certificate', editable = tr
     const overridden = values[override] === true;
     const action = `${overridden ? 'Auto-compute' : 'Override'} ${label}`;
     const name = `${prefix}-${key}`;
+    const notApplicable = values[paymentNAKey(key)] === true;
     return `<div class="certificate-field">
       <div class="certificate-field-label"><label for="${name}">${escape(label)}</label>
+        <label class="payment-na"><input type="checkbox" name="${paymentNAKey(key)}" data-payment-na="${key}"
+          aria-label="${escape(label)} N/A"${notApplicable ? ' checked' : ''}${editable ? '' : ' disabled'}> N/A</label>
         ${computed ? `<span id="${name}-status" class="certificate-override-status"${overridden ? '' : ' hidden'}>Overridden</span>` : ''}
       </div>
       <div class="certificate-field-control">
         <input id="${name}" name="${key}" value="${escape(formatGroupedNumber(values[key] ?? ''))}" ${pesoAmountAttributes}
           ${computed ? `data-computed${overridden ? ` aria-describedby="${name}-status"` : ''}` : ''}
-          ${!editable || (computed && !overridden) ? 'readonly' : ''}>
+          ${!editable || (computed && !overridden) ? 'readonly' : ''}${notApplicable ? ' disabled' : ''}>
         ${editable && computed ? `<input type="hidden" name="${override}" value="${overridden}">
           <button type="button" class="certificate-override" data-override-for="${key}" data-field-label="${escape(label)}"
-            aria-label="${escape(action)}" title="${escape(action)}">
+            aria-label="${escape(action)}" title="${escape(action)}"${notApplicable ? ' disabled' : ''}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
               stroke-linejoin="round" aria-hidden="true" data-edit-icon${overridden ? ' hidden' : ''}>
               <path d="m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4"/>
@@ -1227,6 +1230,7 @@ function certificateFields(item, values, { prefix = 'certificate', editable = tr
 
 function documentBadges(item, values) {
   const details = item.field_definitions.map(({ key, label, kind, computed }) => {
+    if (values.document_fields[paymentNAKey(key)]) return [label, null];
     const value = values.document_fields[key];
     if (kind === 'progress-percentage') return [label, parseProgressPercentage(value).value ?? value];
     if (kind === 'amount' || kind === 'number' || kind === 'signed-number') {
@@ -1492,16 +1496,37 @@ async function saveChecklistAmendment(modal, form, values, amendment) {
 function bindCertificateAmounts(container, onChange) {
   const inputs = [...container.querySelectorAll('[data-numeric="amount"]')];
   const computedInputs = inputs.filter((input) => input.hasAttribute('data-computed'));
+  const checkboxes = [...container.querySelectorAll('[data-payment-na]')];
+  let lastAmounts;
+  function updateApplicability() {
+    for (const checkbox of checkboxes) {
+      const key = checkbox.dataset.paymentNa;
+      const input = inputs.find(({ name }) => name === key);
+      input.disabled = checkbox.checked;
+      if (checkbox.checked && !input.readOnly && numericInputValue(input).error) {
+        input.value = formatGroupedNumber(lastAmounts?.[key] ?? '');
+        validateNumericInput(input);
+      }
+      const override = container.querySelector(`[data-override-for="${key}"]`);
+      if (override) override.disabled = checkbox.checked;
+    }
+  }
   const refresh = (notify = false) => {
+    updateApplicability();
     const edited = inputs.filter((input) => !input.readOnly).map((input) => [input.name, numericInputValue(input).value]);
     const valid = edited.every(([, value]) => value !== undefined);
     const fields = Object.fromEntries(edited.map(([key, value]) => [key, value || null]));
+    for (const checkbox of checkboxes) fields[checkbox.name] = checkbox.checked;
     for (const input of computedInputs) fields[certificateOverrideKey(input.name)] = !input.readOnly;
     const amounts = valid ? applyCertificateAmounts(fields) : {};
     for (const input of computedInputs) {
       if (input.readOnly) input.value = formatGroupedNumber(amounts[input.name] ?? '');
     }
-    if (notify && valid) onChange?.(amounts);
+    if (valid) {
+      lastAmounts = amounts;
+      if (notify) onChange?.(amounts);
+    }
+    return amounts;
   };
   const updateOverrides = [...container.querySelectorAll('[data-override-for]')].map((button) => {
     const key = button.dataset.overrideFor;
@@ -1532,7 +1557,8 @@ function bindCertificateAmounts(container, onChange) {
   refresh();
   container.addEventListener('input', () => refresh(true));
   container.addEventListener('submit', () => refresh());
-  return (fields) => {
+  const sync = (fields) => {
+    for (const checkbox of checkboxes) checkbox.checked = fields[checkbox.name] === true;
     for (const input of inputs) {
       input.value = formatGroupedNumber(fields[input.name] ?? '');
       input.setCustomValidity('');
@@ -1540,6 +1566,7 @@ function bindCertificateAmounts(container, onChange) {
     for (const update of updateOverrides) update(fields);
     refresh();
   };
+  return { sync, read: refresh };
 }
 
 function openDocumentDetails(modal, item, { draft, history, trigger, confirm, amendment }) {
@@ -1582,7 +1609,7 @@ function openDocumentDetails(modal, item, { draft, history, trigger, confirm, am
   const form = modal.querySelector('form');
   if (amendment) bindChecklistAmendmentFields(form, amendment.projectId);
   bindNumericInputs(form);
-  if (hasCalculatedAmounts) bindCertificateAmounts(form);
+  const certificate = hasCalculatedAmounts ? bindCertificateAmounts(form) : null;
   const initial = JSON.stringify([...new FormData(form)]);
   form.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.isComposing && !event.shiftKey &&
@@ -1600,12 +1627,8 @@ function openDocumentDetails(modal, item, { draft, history, trigger, confirm, am
       remarks: values.get('remarks').trim() || null,
       compliance_reasons: item.state === 'Checked' ? draft.compliance_reasons : values.getAll('compliance_reasons'),
       compliance_details: item.state === 'Checked' ? draft.compliance_details : values.get('compliance_details').trim() || null,
-      document_fields: Object.fromEntries(item.field_definitions.flatMap(({ key, kind, computed }) => {
+      document_fields: certificate?.read() ?? Object.fromEntries(item.field_definitions.flatMap(({ key, kind }) => {
         const value = values.get(key).trim();
-        if (computed) {
-          const override = certificateOverrideKey(key);
-          return [[key, value.replaceAll(',', '') || null], [override, values.get(override) === 'true']];
-        }
         if (value === '') return [[key, null]];
         if (kind === 'boolean') return [[key, value === 'true']];
         if (kind === 'amount') return [[key, parsePesoAmount(value).value ?? value]];
@@ -1645,6 +1668,13 @@ function checklistChangeFields(before, after) {
   for (const key of Object.keys({ ...before?.document_fields, ...after?.document_fields })) {
     const previous = before?.document_fields?.[key];
     const next = after?.document_fields?.[key];
+    if (key.endsWith('_not_applicable')) {
+      if (Boolean(previous) !== Boolean(next)) {
+        fields.push([key.slice(0, -'_not_applicable'.length).replaceAll('_', ' '),
+          previous ? 'N/A' : 'Applicable', next ? 'N/A' : 'Applicable']);
+      }
+      continue;
+    }
     if (key.endsWith('_overridden')) {
       const mode = (value) => value ? 'Overridden' : 'Auto-computed';
       if (mode(previous) !== mode(next)) {
@@ -1972,7 +2002,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
     const confirm = (details) => {
       documentDrafts.set(item.id, details);
       row.querySelector('.document-badges').innerHTML = documentBadges(item, details);
-      if (item === certificateItem) syncPaymentFields(details.document_fields);
+      if (item === certificateItem) syncPaymentFields.sync(details.document_fields);
       cacheChecklist();
     };
     const amendmentBadgesContainer = row.querySelector('[data-amendment-badges]');

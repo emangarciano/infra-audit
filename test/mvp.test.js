@@ -486,7 +486,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     const documents = bac.checklist.filter((item) => item.field_definitions.length);
     assert.equal(documents.length, 6);
     const items = documents.map((item) => {
-      assert.deepEqual(item.field_definitions.map(({ key }) => key), Object.keys(values[item.label]));
+      assert.deepEqual(item.field_definitions.map(({ key }) => key), Object.keys(values[item.label]).filter((key) => !key.endsWith('_not_applicable')));
       return { id: item.id, state: item.state, document_fields: values[item.label] };
     });
     const saved = await success(`${path}/checklist`, patch({ revision: bac.revision, items }, otherAuditor));
@@ -846,6 +846,8 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
         gross: '500000.00', liquidated_damage: '50.00', adjusted_gross: '499950.00', recoupment: '5000.00',
         retention: '49995.00', vat: '22319.20', ewt: '8927.68', accounts_payable: '2500.00',
         gravel_sand_taxes: '12.34', other_deductions: '56.78', net_amount: '411139.00',
+        liquidated_damage_not_applicable: false, adjusted_gross_not_applicable: false,
+        accounts_payable_not_applicable: false, gravel_sand_taxes_not_applicable: false,
       },
       'Materials Test Report': { date: '2026-11-01' },
       'Certificate of Material Testing': { date_issued: '2026-11-02' },
@@ -853,7 +855,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       'Letter Request': { received_date: '2026-10-02' },
     };
     const items = billing.checklist.filter(({ field_definitions }) => field_definitions.length).map((item) => {
-      assert.deepEqual(item.field_definitions.map(({ key }) => key), Object.keys(values[item.label]));
+      assert.deepEqual(item.field_definitions.map(({ key }) => key), Object.keys(values[item.label]).filter((key) => !key.endsWith('_not_applicable')));
       return { id: item.id, state: item.state, document_fields: values[item.label] };
     });
     assert.equal(items.length, Object.keys(values).length);
@@ -949,16 +951,21 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       }, auditor), 201);
       const path = `/transactions/${id}`;
       const before = await success(path, { cookie: auditor });
-      assert.deepEqual(before.payment, { field_definitions: billing.payment.field_definitions, document_fields: {} });
+      assert.deepEqual(before.payment.field_definitions, billing.payment.field_definitions);
+      const defaults = Object.fromEntries(
+        ['adjusted_gross', 'liquidated_damage', 'recoupment', 'retention', 'vat', 'ewt',
+          'accounts_payable', 'gravel_sand_taxes', 'other_deductions'].map((key) => [`${key}_not_applicable`, true]),
+      );
+      assert.deepEqual(before.payment.document_fields, defaults);
       const save = (revision, payment_fields) => patch({ revision, payment_fields }, auditor);
       assert.equal((await request(`${path}/checklist`, save(before.revision, { gross: 'bad' }))).status, 400);
       const updated = await success(`${path}/checklist`, save(before.revision, {
-        gross: '1,000', retention: '20', retention_overridden: true,
+        gross: '1,000', retention: '20', retention_overridden: true, retention_not_applicable: false,
       }));
       assert.equal(updated.revision, before.revision + 1);
       assert.deepEqual(updated.checklist, before.checklist);
-      const amounts = { gross: '1000.00', adjusted_gross: '1000.00', retention: '20.00', retention_overridden: true,
-        vat: '44.64', ewt: '17.86', net_amount: '917.50' };
+      const amounts = { ...defaults, gross: '1000.00', retention: '20.00', retention_overridden: true,
+        retention_not_applicable: false, net_amount: '980.00' };
       assert.deepEqual(updated.payment.document_fields, amounts);
       const reloaded = await success(path, { cookie: auditor });
       assert.deepEqual(reloaded.payment.document_fields, amounts);
@@ -969,8 +976,13 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       assert.equal(intakeView.payment, undefined);
       assert.equal(intakeView.payment_fields, undefined);
       assert.equal((await request(`${path}/checklist`, save(before.revision, { gross: '2' }))).status, 409);
-      const cleared = await success(`${path}/checklist`, save(updated.revision, { gross: null, retention_overridden: false }));
-      assert.deepEqual(cleared.payment.document_fields, {});
+      assert.equal((await request(`${path}/checklist`, save(updated.revision, { retention_not_applicable: 'yes' }))).status, 400);
+      const excluded = await success(`${path}/checklist`, save(updated.revision, { retention_not_applicable: true }));
+      assert.deepEqual(excluded.payment.document_fields, {
+        ...amounts, retention_not_applicable: true, net_amount: '1000.00',
+      });
+      const restored = await success(`${path}/checklist`, save(excluded.revision, { retention_not_applicable: false }));
+      assert.deepEqual(restored.payment.document_fields, amounts);
     }
   });
 
@@ -994,11 +1006,17 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
 
     assert.equal(await voucher(), null);
     const progress = await register('progress', '2026-11-08');
-    await saveCertificate(progress, { accounts_payable: '1.01' });
+    const draftProgress = await success(progress, { cookie: auditor });
+    assert.deepEqual(draftProgress.payment.document_fields, {
+      adjusted_gross_not_applicable: true, liquidated_damage_not_applicable: true,
+      gravel_sand_taxes_not_applicable: true, accounts_payable_not_applicable: true,
+    });
+    await saveCertificate(progress, { accounts_payable: '1.01', accounts_payable_not_applicable: false });
     assert.equal((await voucher()).others, '1.01');
     await saveCertificate(progress, {
       gross: '1000', liquidated_damage: '10', recoupment: '20', retention: '3.33', retention_overridden: true,
       vat: '0', vat_overridden: true, ewt: '2', ewt_overridden: true, gravel_sand_taxes: '0.03', other_deductions: '0.02',
+      adjusted_gross_not_applicable: false, liquidated_damage_not_applicable: false, gravel_sand_taxes_not_applicable: false,
     });
     const progressVoucher = {
       gross: '1000.00', liquidated_damage: '10.00', adjusted_gross: '990.00', recoupment: '20.00',
@@ -1012,6 +1030,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
 
     const final = await register('final', '2026-11-01');
     assert.deepEqual(await voucher(), progressVoucher);
+    assert.deepEqual((await success(final, { cookie: auditor })).payment.document_fields, {});
     await saveCertificate(final, { net_amount_overridden: true });
     assert.deepEqual(await voucher(), progressVoucher);
     const savedFinal = await saveCertificate(final, { recoupment: '0.01', net_amount: '-99999999999999.01' });
