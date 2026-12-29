@@ -1195,19 +1195,22 @@ function documentFields(item) {
 }
 
 function certificateFields(item, values, { prefix = 'certificate', editable = true } = {}) {
-  return `<div class="certificate-fields">${item.field_definitions.map(({ key, label, computed }) => {
+  return `<table class="checklist-table certificate-fields">
+    <colgroup><col class="checklist-choice-column"><col class="checklist-name-column"><col></colgroup>
+    <thead><tr><th scope="col" class="checklist-choice">N/A</th><th scope="col">Field</th><th scope="col">Amount</th></tr></thead>
+    <tbody>${item.field_definitions.map(({ key, label, computed }) => {
     const override = certificateOverrideKey(key);
     const overridden = values[override] === true;
     const action = `${overridden ? 'Auto-compute' : 'Override'} ${label}`;
     const name = `${prefix}-${key}`;
     const notApplicable = values[paymentNAKey(key)] === true;
-    return `<div class="certificate-field">
-      <div class="certificate-field-label"><label for="${name}">${escape(label)}</label>
-        <label class="payment-na"><input type="checkbox" name="${paymentNAKey(key)}" data-payment-na="${key}"
-          aria-label="${escape(label)} N/A"${notApplicable ? ' checked' : ''}${editable ? '' : ' disabled'}> N/A</label>
+    return `<tr>
+      <td class="checklist-choice"><input type="checkbox" name="${paymentNAKey(key)}" data-payment-na="${key}" value="N/A"
+        aria-label="${escape(label)} N/A"${notApplicable ? ' checked' : ''}${editable ? '' : ' disabled'}></td>
+      <th scope="row"><label for="${name}">${escape(label)}</label>
         ${computed ? `<span id="${name}-status" class="certificate-override-status"${overridden ? '' : ' hidden'}>Overridden</span>` : ''}
-      </div>
-      <div class="certificate-field-control">
+      </th>
+      <td><div class="certificate-field-control">
         <input id="${name}" name="${key}" value="${escape(formatGroupedNumber(values[key] ?? ''))}" ${pesoAmountAttributes}
           ${computed ? `data-computed${overridden ? ` aria-describedby="${name}-status"` : ''}` : ''}
           ${!editable || (computed && !overridden) ? 'readonly' : ''}${notApplicable ? ' disabled' : ''}>
@@ -1223,9 +1226,9 @@ function certificateFields(item, values, { prefix = 'certificate', editable = tr
               <path d="M20 7a8 8 0 1 0 0 10M20 3v4h-4"/>
             </svg>
           </button>` : ''}
-      </div>
-    </div>`;
-  }).join('')}</div>`;
+      </div></td>
+    </tr>`;
+  }).join('')}</tbody></table>`;
 }
 
 function documentBadges(item, values) {
