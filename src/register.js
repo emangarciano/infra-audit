@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { certificateOfPaymentLabel, certificateVoucher } from '../public/certificate-of-payment.js';
+import { certificateOfPaymentLabel, certificateVoucher, readCertificateFields } from '../public/certificate-of-payment.js';
 import { complianceDescription, complianceReasons } from '../public/checklist-compliance.js';
 import { createAmendment, readContractDetails, readTransactionAmendments } from './amendments.js';
-import { checklistFields, checklistItemDetails, updateDocumentFields } from './bac-fields.js';
+import { checklistFields, checklistItemDetails, isPaymentCertificate, paymentFieldDefinitions, updateDocumentFields } from './bac-fields.js';
 import { RequestError } from './database.js';
 import {
   addCalendarDays, amount, amountForCopy, auditRoles, checklistStates, date, id, movementKinds,
@@ -359,7 +359,7 @@ export async function listTransactions(client, filters) {
 }
 
 async function findTransaction(client, transactionId) {
-  const result = await client.query(`SELECT ${txColumns} FROM ${txTables} WHERE t.id = $2`, [
+  const result = await client.query(`SELECT ${txColumns}, t.payment_fields FROM ${txTables} WHERE t.id = $2`, [
     movementKinds, transactionId,
   ]);
   if (!result.rowCount) throw new RequestError(404, 'Transaction not found.');
@@ -383,7 +383,7 @@ async function checklist(client, { id, type }) {
 
 export async function readTransaction(client, user, transactionId) {
   await client.query('SELECT id FROM transactions WHERE id = $1 FOR SHARE', [transactionId]);
-  const record = await findTransaction(client, transactionId);
+  const { payment_fields, ...record } = await findTransaction(client, transactionId);
   const audit = auditRoles.includes(user.role);
   const result = await client.query(`
     SELECT ${eventColumns} FROM audit_events WHERE transaction_id = $1
@@ -400,11 +400,16 @@ export async function readTransaction(client, user, transactionId) {
   const items = await checklist(client, record);
   const orderedItems = record.type === 'bac' ? groupBacChecklist(items) : items;
   const amendments = record.type === 'progress' ? await readTransactionAmendments(client, transactionId) : undefined;
-  const voucher = record.type === 'progress' || record.type === 'final'
-    ? firstVoucher(items.filter(({ state, label }) =>
-      state !== 'N/A' && label.trim().toLowerCase() === certificateOfPaymentLabel.toLowerCase()))
-    : null;
-  return { ...record, history, project_summary, amendments, voucher,
+  const billing = record.type === 'progress' || record.type === 'final';
+  const certificates = billing ? items.filter(isPaymentCertificate) : [];
+  const certificate = certificates.find(({ custom }) => !custom) ?? certificates[0];
+  const voucher = firstVoucher(certificates.filter(({ state }) => state !== 'N/A'));
+  const payment = record.type === 'bac' ? undefined : {
+    certificate_id: billing ? certificate?.id ?? null : undefined,
+    field_definitions: paymentFieldDefinitions,
+    document_fields: readCertificateFields(billing ? certificate?.document_fields ?? {} : payment_fields),
+  };
+  return { ...record, history, project_summary, amendments, voucher, payment,
     checklist: orderedItems.map((item) => checklistItemDetails(record.type, item)) };
 }
 
@@ -461,6 +466,19 @@ export async function saveChecklist(client, user, transactionId, body) {
   const items = body.items ?? [];
   if (!Array.isArray(items)) throw new RequestError(400, 'Checklist items must be a list.');
   const changes = [];
+  if (body.payment_fields !== undefined) {
+    if (record.type !== 'advance' && record.type !== 'retention') {
+      throw new RequestError(400, 'Separate payment fields are available for Advance Payment and Retention Claim.');
+    }
+    const documentFields = updateDocumentFields(record.payment_fields, body.payment_fields, paymentFieldDefinitions);
+    if (JSON.stringify(record.payment_fields) !== JSON.stringify(documentFields)) {
+      await client.query('UPDATE transactions SET payment_fields = $2 WHERE id = $1', [transactionId, documentFields]);
+      changes.push({
+        before: { label: 'Payment', document_fields: record.payment_fields },
+        after: { label: 'Payment', document_fields: documentFields },
+      });
+    }
+  }
   for (const entry of items) {
     if (entry == null || typeof entry !== 'object') throw new RequestError(400, 'Checklist item is invalid.');
     const item = stored.get(id(entry.id, 'Checklist item'));

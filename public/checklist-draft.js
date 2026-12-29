@@ -46,6 +46,22 @@ export function applyChecklistEdits(items, edits = []) {
   });
 }
 
+export function documentFieldEdits(item, documentFields) {
+  const fields = item.field_definitions.flatMap(({ key, computed }) => {
+    const value = documentFields[key] ?? null;
+    const saved = item.document_fields[key] ?? null;
+    if (computed) {
+      const override = certificateOverrideKey(key);
+      const overridden = documentFields[override] === true;
+      const wasOverridden = item.document_fields[override] === true;
+      if (overridden && (!wasOverridden || value !== saved)) return [[override, true], [key, value]];
+      return !overridden && wasOverridden ? [[override, false]] : [];
+    }
+    return value === saved ? [] : [[key, value]];
+  });
+  return fields.length ? Object.fromEntries(fields) : undefined;
+}
+
 export function checklistItemEdit(item, state, details) {
   const edit = {};
   if (state !== item.state) edit.state = state;
@@ -56,19 +72,8 @@ export function checklistItemEdit(item, state, details) {
   if ((details.compliance_details ?? null) !== (item.compliance_details ?? null)) {
     edit.compliance_details = details.compliance_details;
   }
-  const fields = item.field_definitions.flatMap(({ key, computed }) => {
-    const value = details.document_fields[key] ?? null;
-    const saved = item.document_fields[key] ?? null;
-    if (computed) {
-      const override = certificateOverrideKey(key);
-      const overridden = details.document_fields[override] === true;
-      const wasOverridden = item.document_fields[override] === true;
-      if (overridden && (!wasOverridden || value !== saved)) return [[override, true], [key, value]];
-      return !overridden && wasOverridden ? [[override, false]] : [];
-    }
-    return value === saved ? [] : [[key, value]];
-  });
-  if (fields.length) edit.document_fields = Object.fromEntries(fields);
+  const fields = documentFieldEdits(item, details.document_fields);
+  if (fields) edit.document_fields = fields;
   return Object.keys(edit).length ? { id: item.id, label: item.label, ...edit } : null;
 }
 

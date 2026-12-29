@@ -41,10 +41,14 @@ const fields = {
 };
 
 const performanceSecurityFields = ['effectivity_date', 'surety_name', 'reference', 'includes_after_completion'];
-const certificateFields = [
+export const paymentFieldDefinitions = [
   'gross', 'liquidated_damage', 'adjusted_gross', 'recoupment', 'retention', 'vat', 'ewt',
   'accounts_payable', 'gravel_sand_taxes', 'other_deductions', 'net_amount',
-];
+].map((key) => ({ key, ...fields[key], computed: certificateCalculatedFields.includes(key) }));
+
+export function isPaymentCertificate(item) {
+  return item.label.trim().toLowerCase() === certificateOfPaymentLabel.toLowerCase();
+}
 
 const documents = {
   bac: new Map([
@@ -79,8 +83,8 @@ export function checklistFields(type, item) {
   if (type !== 'bac' && isLetterRequest(item.label)) {
     return [{ key: 'received_date', ...fields.received_date, label: 'Date Received' }];
   }
-  if ((type === 'progress' || type === 'final') && item.label.trim().toLowerCase() === certificateOfPaymentLabel.toLowerCase()) {
-    return certificateFields.map((key) => ({ key, ...fields[key], computed: certificateCalculatedFields.includes(key) }));
+  if ((type === 'progress' || type === 'final') && isPaymentCertificate(item)) {
+    return paymentFieldDefinitions;
   }
   const keys = item.custom ? null : documents[type]?.get(item.label.toLowerCase());
   return (keys ?? []).map((key) => ({ key, ...fields[key] }));

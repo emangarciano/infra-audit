@@ -2,8 +2,8 @@ import { parsePesoAmount } from './peso-amount.js';
 import { formatGroupedNumber, parseGroupedNumber } from './grouped-number.js';
 import { parseProgressPercentage } from './progress-percentage.js';
 import { complianceDescription, complianceReasons, documentComplianceHistory } from './checklist-compliance.js';
-import { applyChecklistEdits, checklistDraftStore, checklistItemEdit, checklistSaveItems } from './checklist-draft.js';
-import { certificateAmounts, certificateOverrideAmountOptions, certificateOverrideKey } from './certificate-of-payment.js';
+import { applyChecklistEdits, checklistDraftStore, checklistItemEdit, checklistSaveItems, documentFieldEdits } from './checklist-draft.js';
+import { applyCertificateAmounts, certificateOverrideAmountOptions, certificateOverrideKey } from './certificate-of-payment.js';
 
 const screen = document.querySelector('#screen');
 const toast = document.querySelector('#toast');
@@ -1194,20 +1194,21 @@ function documentFields(item) {
   }).join('');
 }
 
-function certificateFields(item, values) {
+function certificateFields(item, values, { prefix = 'certificate', editable = true } = {}) {
   return `<div class="certificate-fields">${item.field_definitions.map(({ key, label, computed }) => {
     const override = certificateOverrideKey(key);
     const overridden = values[override] === true;
     const action = `${overridden ? 'Auto-compute' : 'Override'} ${label}`;
-    const name = `certificate-${key}`;
+    const name = `${prefix}-${key}`;
     return `<div class="certificate-field">
       <div class="certificate-field-label"><label for="${name}">${escape(label)}</label>
         ${computed ? `<span id="${name}-status" class="certificate-override-status"${overridden ? '' : ' hidden'}>Overridden</span>` : ''}
       </div>
       <div class="certificate-field-control">
-        <input id="${name}" name="${key}" value="${escape(values[key] ?? '')}" ${pesoAmountAttributes}
-          ${computed ? (overridden ? `data-computed aria-describedby="${name}-status"` : 'data-computed readonly') : ''}>
-        ${computed ? `<input type="hidden" name="${override}" value="${overridden}">
+        <input id="${name}" name="${key}" value="${escape(formatGroupedNumber(values[key] ?? ''))}" ${pesoAmountAttributes}
+          ${computed ? `data-computed${overridden ? ` aria-describedby="${name}-status"` : ''}` : ''}
+          ${!editable || (computed && !overridden) ? 'readonly' : ''}>
+        ${editable && computed ? `<input type="hidden" name="${override}" value="${overridden}">
           <button type="button" class="certificate-override" data-override-for="${key}" data-field-label="${escape(label)}"
             aria-label="${escape(action)}" title="${escape(action)}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
@@ -1274,30 +1275,32 @@ function syncChecklistRow(row, changed) {
   row.dataset.state = checklistState(notApplicable.checked, compliance.checked);
 }
 
-function checklistRequirements(items, editable, type, activeGroup) {
+function checklistRequirements(items, editable, type, activeGroup, payment) {
   const table = (rows) => rows.length ? `<table class="checklist-table">
     <colgroup><col class="checklist-choice-column"><col class="checklist-name-column"><col class="checklist-choice-column"><col></colgroup>
     <thead><tr><th scope="col" class="checklist-choice">N/A</th><th scope="col">Document</th>
       <th scope="col" class="checklist-choice">OK</th><th scope="col">Details</th></tr></thead>
     <tbody>${rows.map((item) => checklistRow(item, editable)).join('')}</tbody>
   </table>` : '<p class="muted">No requirements have been recorded.</p>';
-  if (type !== 'bac') return table(items);
-  const grouped = new Map(Object.keys(bacGroupLabels).map((group) => [group, []]));
-  for (const item of items) {
-    const rows = grouped.get(item.checklist_group) ?? grouped.get('others');
-    rows.push(item);
-  }
-  const tabs = Object.entries(bacGroupLabels).map(([group, title]) => {
+  const groups = type === 'bac' ? Object.entries(bacGroupLabels).map(([group, title]) => {
+    const rows = items.filter((item) => (item.checklist_group ?? 'others') === group);
+    return { group, title, markup: table(rows), unchecked: rows.filter(({ state }) => state === 'Unchecked').length };
+  }) : [
+    { group: 'documents', title: 'Documents', markup: table(items), unchecked: items.filter(({ state }) => state === 'Unchecked').length },
+    { group: 'payment', title: 'Payment', markup: `<div class="payment-fields"${editable && payment.certificate_id !== null ? ' data-payment-editor' : ''}>
+      ${certificateFields(payment, payment.document_fields, { prefix: 'payment', editable: editable && payment.certificate_id !== null })}
+    </div>` },
+  ];
+  const tabs = groups.map(({ group, title, unchecked }) => {
     const selected = group === activeGroup;
-    const unchecked = grouped.get(group).filter((item) => item.state === 'Unchecked').length;
     return `<button type="button" role="tab" id="checklist-tab-${group}" aria-controls="checklist-${group}"
       aria-selected="${selected}" tabindex="${selected ? 0 : -1}" data-group="${group}">
-      ${title} (<span data-unchecked-count>${unchecked}</span>)
+      ${title}${unchecked === undefined ? '' : ` (<span data-unchecked-count>${unchecked}</span>)`}
     </button>`;
   }).join('');
-  const panels = [...grouped].map(([group, rows]) =>
+  const panels = groups.map(({ group, markup }) =>
     `<section class="checklist-group" data-group="${group}" role="tabpanel" id="checklist-${group}" aria-labelledby="checklist-tab-${group}"
-      tabindex="0"${group === activeGroup ? '' : ' hidden'}>${table(rows)}</section>`).join('');
+      tabindex="0"${group === activeGroup ? '' : ' hidden'}>${markup}</section>`).join('');
   return `<div class="checklist-tabs" role="tablist" aria-label="Requirement groups">${tabs}</div>${panels}`;
 }
 
@@ -1335,10 +1338,10 @@ function bindChecklistTabs(contents) {
   });
 }
 
-function checklistPanel(items, editable, { type, amendments }, activeGroup) {
+function checklistPanel(items, editable, { type, amendments }, activeGroup, payment) {
   const rows = type === 'progress' ? items.map((item) =>
     !item.custom && item.label.trim().toLowerCase() === 'amendments' ? { ...item, amendments } : item) : items;
-  const requirements = checklistRequirements(rows, editable, type, activeGroup);
+  const requirements = checklistRequirements(rows, editable, type, activeGroup, payment);
   const contents = editable
     ? `<form id="checklist-form">
       ${requirements}
@@ -1486,27 +1489,26 @@ async function saveChecklistAmendment(modal, form, values, amendment) {
   }
 }
 
-function bindCertificateAmounts(form) {
-  const inputs = [...form.querySelectorAll('[data-numeric="amount"]')];
-  const computedInputs = [...form.querySelectorAll('[data-computed]')];
-  const refresh = () => {
-    const fields = Object.fromEntries(inputs.filter((input) => !input.readOnly).map((input) => {
-      const { value } = numericInputValue(input);
-      return [input.name, value === '' ? null : value];
-    }));
+function bindCertificateAmounts(container, onChange) {
+  const inputs = [...container.querySelectorAll('[data-numeric="amount"]')];
+  const computedInputs = inputs.filter((input) => input.hasAttribute('data-computed'));
+  const refresh = (notify = false) => {
+    const edited = inputs.filter((input) => !input.readOnly).map((input) => [input.name, numericInputValue(input).value]);
+    const valid = edited.every(([, value]) => value !== undefined);
+    const fields = Object.fromEntries(edited.map(([key, value]) => [key, value || null]));
     for (const input of computedInputs) fields[certificateOverrideKey(input.name)] = !input.readOnly;
-    const amounts = Object.values(fields).includes(undefined) ? {} : certificateAmounts(fields);
+    const amounts = valid ? applyCertificateAmounts(fields) : {};
     for (const input of computedInputs) {
       if (input.readOnly) input.value = formatGroupedNumber(amounts[input.name] ?? '');
     }
+    if (notify && valid) onChange?.(amounts);
   };
-  for (const button of form.querySelectorAll('[data-override-for]')) {
+  const updateOverrides = [...container.querySelectorAll('[data-override-for]')].map((button) => {
     const key = button.dataset.overrideFor;
-    const input = form.elements[key];
-    const override = form.elements[certificateOverrideKey(key)];
-    const status = form.querySelector(`#${input.id}-status`);
-    button.addEventListener('click', () => {
-      const overridden = input.readOnly;
+    const input = computedInputs.find(({ name }) => name === key);
+    const override = container.querySelector(`[name="${certificateOverrideKey(key)}"]`);
+    const status = container.querySelector(`#${input.id}-status`);
+    const update = (overridden) => {
       input.readOnly = !overridden;
       override.value = String(overridden);
       status.hidden = !overridden;
@@ -1517,14 +1519,27 @@ function bindCertificateAmounts(form) {
       button.title = action;
       if (overridden) input.setAttribute('aria-describedby', status.id);
       else input.removeAttribute('aria-describedby');
-      input.setCustomValidity('');
-      refresh();
+      validateNumericInput(input);
+    };
+    button.addEventListener('click', () => {
+      const overridden = input.readOnly;
+      update(overridden);
+      refresh(true);
       if (overridden) input.focus();
     });
-  }
+    return (fields) => update(fields[certificateOverrideKey(key)] === true);
+  });
   refresh();
-  form.addEventListener('input', refresh);
-  form.addEventListener('submit', refresh);
+  container.addEventListener('input', () => refresh(true));
+  container.addEventListener('submit', () => refresh());
+  return (fields) => {
+    for (const input of inputs) {
+      input.value = formatGroupedNumber(fields[input.name] ?? '');
+      input.setCustomValidity('');
+    }
+    for (const update of updateOverrides) update(fields);
+    refresh();
+  };
 }
 
 function openDocumentDetails(modal, item, { draft, history, trigger, confirm, amendment }) {
@@ -1615,10 +1630,10 @@ function copyField(label, value) {
 
 function checklistChangeFields(before, after) {
   const stateLabel = (item) => checklistStateLabels[item.state] ?? item.state;
-  const fields = [
+  const fields = before?.state || after?.state ? [
     ['State', before && stateLabel(before), after && stateLabel(after)],
     ['Remarks', before?.remarks || '—', after?.remarks || '—'],
-  ];
+  ] : [];
   const beforeReasons = before?.compliance_reasons?.join(', ') || '—';
   const afterReasons = after?.compliance_reasons?.join(', ') || '—';
   if (beforeReasons !== afterReasons) fields.push(['Needing compliance reasons', beforeReasons, afterReasons]);
@@ -1719,7 +1734,7 @@ function refreshTransaction(record, checklistDraft) {
 }
 
 function displayTransaction(record, {
-  checklistDraft, savedChecklist = false, activeGroup = 'preparation',
+  checklistDraft, savedChecklist = false, activeGroup = record.type === 'bac' ? 'preparation' : 'documents',
 } = {}) {
   const audit = isAuditRole();
   const editable = audit && !record.voided && !savedChecklist;
@@ -1735,6 +1750,11 @@ function displayTransaction(record, {
     }
   }
   const checklistItems = audit ? applyChecklistEdits(record.checklist, draft?.items) : [];
+  const certificate = checklistItems.find(({ id }) => id === record.payment?.certificate_id);
+  const payment = record.payment && { ...record.payment,
+    document_fields: certificate?.document_fields ?? (draft?.paymentFields
+      ? applyCertificateAmounts({ ...record.payment.document_fields, ...draft.paymentFields }) : record.payment.document_fields),
+  };
   const itemsNeedingCompliance = audit
     ? checklistItems.filter(({ state }) => state === 'Unchecked').length : record.items_needing_compliance;
   const transactionType = record.type === 'bac' ? 'BAC Documentation' : lookups.types[record.type];
@@ -1764,7 +1784,7 @@ function displayTransaction(record, {
       <button type="button" id="edit-transaction-notes" aria-haspopup="dialog" aria-controls="action-dialog">Edit notes</button>` : ''}${actions}
     </div>` : ''}
   </section>`;
-  const checklist = audit ? checklistPanel(checklistItems, editable, record, activeGroup) : '';
+  const checklist = audit ? checklistPanel(checklistItems, editable, record, activeGroup, payment) : '';
   mount(`${backLink(`project/${record.project_id}`, record.project)}
     ${savedChecklist ? '<p class="muted">Latest saved checklist</p>' : ''}${summary}
     ${checklist}
@@ -1782,7 +1802,7 @@ function displayTransaction(record, {
     fitChecklistNames(contents);
   }
   if (editable) {
-    bindTransactionEditor(record, checklistItems, { draft, store, browserStorageFailed });
+    bindTransactionEditor(record, checklistItems, { draft, store, browserStorageFailed, payment });
   } else {
     if (audit) {
       const requirements = screen.querySelector('#requirements-checklist');
@@ -1799,7 +1819,7 @@ function displayTransaction(record, {
   }
 }
 
-function bindTransactionEditor(record, checklistItems, { draft, store, browserStorageFailed }) {
+function bindTransactionEditor(record, checklistItems, { draft, store, browserStorageFailed, payment }) {
   const accountId = user.id;
   const link = `#transaction/${record.id}`;
   const latestLink = `${link}/latest`;
@@ -1823,6 +1843,10 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
   });
   const draftStatus = checklistForm.querySelector('[data-draft-status]');
   const draftReview = checklistForm.querySelector('[data-draft-review]');
+  const paymentEditor = checklistForm.querySelector('[data-payment-editor]');
+  const paymentTab = screen.querySelector('#checklist-tab-payment');
+  const certificateItem = record.checklist.find(({ id }) => id === payment?.certificate_id);
+  let paymentFields = payment?.document_fields;
   const documentDrafts = new Map(checklistItems.map((item) => [item.id, item]));
   const removedEdits = draft?.items.filter(({ id }) => !documentDrafts.has(id)) ?? [];
   const pageVersion = navigationVersion;
@@ -1849,6 +1873,12 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
       const after = applied[index];
       return before === after ? [] : [{ before, after }];
     });
+    if (draft.paymentFields) {
+      differences.push({
+        before: { label: 'Payment', document_fields: record.payment.document_fields },
+        after: { label: 'Payment', document_fields: paymentFields },
+      });
+    }
     draftReview.hidden = false;
     draftReview.textContent = 'The shared checklist changed while this draft was open. Review the saved and draft values before clicking Save.';
     draftReview.append(latestChecklistLink());
@@ -1870,11 +1900,12 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
         checklistForm.elements[`complied_${id}`].checked);
       return checklistItemEdit(item, state, documentDrafts.get(id));
     }).filter(Boolean);
+    const paymentEdits = paymentEditor && !certificateItem ? documentFieldEdits(record.payment, paymentFields) : undefined;
     items.push(...removedEdits);
     const newLabel = checklistForm.elements.new_label.value.trim();
-    const hasEdits = items.length > 0 || Boolean(newLabel);
+    const hasEdits = items.length > 0 || Boolean(paymentEdits || newLabel);
     draft = hasEdits || reviewPending
-      ? { revision: draftRevision, items, newLabel, reviewPending }
+      ? { revision: draftRevision, items, paymentFields: paymentEdits, newLabel, reviewPending }
       : null;
     if (!draft) draftRevision = record.revision;
     try {
@@ -1892,8 +1923,25 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
   }
 
   if (draft) checklistForm.elements.new_label.value = draft.newLabel ?? '';
+  const syncPaymentFields = paymentEditor && bindCertificateAmounts(paymentEditor, (fields) => {
+    paymentFields = fields;
+    if (certificateItem) {
+      const details = { ...documentDrafts.get(certificateItem.id), document_fields: fields };
+      documentDrafts.set(certificateItem.id, details);
+      checklistForm.querySelector(`[data-document="${certificateItem.id}"]`).closest('.checklist-row')
+        .querySelector('.document-badges').innerHTML = documentBadges(certificateItem, details);
+    }
+    cacheChecklist();
+  });
+  paymentEditor?.addEventListener('invalid', () => paymentTab.click(), true);
+  paymentEditor?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing || !event.target.matches('input')) return;
+    event.preventDefault();
+    checklistForm.requestSubmit(saveButton);
+  });
   cacheChecklist();
   checklistForm.addEventListener('input', (event) => {
+    if (paymentEditor?.contains(event.target)) return;
     const row = event.target.closest('.checklist-row');
     if (row) {
       syncChecklistRow(row, event.target);
@@ -1916,9 +1964,15 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
     if (!trigger) return;
     const row = trigger.closest('.checklist-row');
     const item = record.checklist.find(({ id }) => id === Number(trigger.dataset.document));
+    const invalidPayment = item === certificateItem && paymentEditor?.querySelector(':invalid');
+    if (invalidPayment) {
+      invalidPayment.reportValidity();
+      return;
+    }
     const confirm = (details) => {
       documentDrafts.set(item.id, details);
       row.querySelector('.document-badges').innerHTML = documentBadges(item, details);
+      if (item === certificateItem) syncPaymentFields(details.document_fields);
       cacheChecklist();
     };
     const amendmentBadgesContainer = row.querySelector('[data-amendment-badges]');
@@ -2032,14 +2086,14 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
     let updated;
     try {
       updated = await saveTransactionForm(`/transactions/${record.id}/checklist`, {
-        actor_id: accountId, items, new_label: automatic ? undefined : newLabel,
+        actor_id: accountId, items, payment_fields: draft?.paymentFields, new_label: automatic ? undefined : newLabel,
       }, automatic ? AbortSignal.timeout(15_000) : undefined);
     } catch (error) {
       if (currentPage()) showChecklistError(error, automatic);
       return;
     }
     const remainingDraft = automatic && draft?.newLabel
-      ? { ...draft, revision: updated.revision, items: [] } : null;
+      ? { ...draft, revision: updated.revision, items: [], paymentFields: undefined } : null;
     try {
       store.write(remainingDraft);
     } catch {
@@ -2052,6 +2106,7 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
       draftRevision = updated.revision;
       draft = remainingDraft;
       for (const item of record.checklist) documentDrafts.set(item.id, item);
+      if (paymentEditor) paymentFields = record.payment.document_fields;
       cacheChecklist();
       renderTransactionHistory(record, true);
       showNotice('Checklist autosaved.');
@@ -2062,7 +2117,8 @@ function bindTransactionEditor(record, checklistItems, { draft, store, browserSt
   }
 
   function autosaveChecklist() {
-    if (!currentPage() || !draft?.items.length || autosavePaused || reviewPending) return;
+    if (!currentPage() || !(draft?.items.length || draft?.paymentFields) || autosavePaused || reviewPending) return;
+    if (paymentEditor?.querySelector(':invalid')) return;
     if (dialog.open && dialog.querySelector('#transaction-notes-form')) return;
     if (documentDialog.open) {
       autosaveDue = true;

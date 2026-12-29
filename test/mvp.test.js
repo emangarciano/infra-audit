@@ -780,6 +780,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       'Certificate of Material Testing', 'Quality Control Assurance', 'Previous Vouchers with SWA/AIR', 'Amendments',
     ]);
     assert.ok(progress.checklist.every(({ state, custom }) => state === 'Unchecked' && !custom));
+    assert.equal(progress.payment.certificate_id, progress.checklist.find(({ label }) => label === 'Certificate of Payment').id);
     const order = { type: 'extension', order_number: 'PB-EO-1', order_date: '2026-11-12', extension_days: '1,003' };
     const amendmentsPath = `${txPath()}/amendments`;
     await success(`/projects/${project.id}/amendments`, post({ ...order, order_number: 'PROJECT-EO' }, auditor), 201);
@@ -801,6 +802,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     const summary = await success(txPath(), { cookie: intake });
     assert.equal(summary.checklist, undefined);
     assert.equal(summary.amendments, undefined);
+    assert.equal(summary.payment, undefined);
     assert.equal(summary.items_needing_compliance, progress.checklist.length);
     assert.equal(summary.history[0].details, undefined);
     assert.equal((await request(`${txPath()}/checklist`, patch({ revision: summary.revision }, intake))).status, 403);
@@ -875,6 +877,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     for (const item of reloaded.checklist.filter(({ field_definitions }) => field_definitions.length)) {
       assert.deepEqual(item.document_fields, values[item.label]);
     }
+    assert.deepEqual(reloaded.payment.document_fields, values['Certificate of Payment']);
     assert.equal(reloaded.history.at(-1).details.changes.length, items.length);
   });
 
@@ -925,6 +928,9 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       gross: '100.00', liquidated_damage: '10.00', adjusted_gross: '90.00', recoupment: '3.00',
       retention: '9.00', vat: '4.02', ewt: '1.61', accounts_payable: '2.00', net_amount: '70.37',
     });
+    assert.deepEqual(billing.payment, {
+      certificate_id: certificateId, field_definitions, document_fields: certificate(billing).document_fields,
+    });
 
     await db.pool.query('DELETE FROM checklist_items WHERE id = $1', [certificateId]);
     await migrate(db);
@@ -933,6 +939,39 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(migrated.checklist.filter(({ label }) => label === 'Certificate of Payment').length, 1);
     assert.equal(certificate(migrated).state, 'N/A');
     assert.equal(migrated.revision, billing.revision + 1);
+  });
+
+  await t.test('Advance Payment and Retention Claim save their own amounts as checklist edits', async () => {
+    const billing = await success(`/transactions/${repeatBilling.id}`, { cookie: auditor });
+    for (const type of ['advance', 'retention']) {
+      const { id } = await success('/transactions', post({
+        project_id: project.id, type, received_on: '2026-12-20',
+      }, auditor), 201);
+      const path = `/transactions/${id}`;
+      const before = await success(path, { cookie: auditor });
+      assert.deepEqual(before.payment, { field_definitions: billing.payment.field_definitions, document_fields: {} });
+      const save = (revision, payment_fields) => patch({ revision, payment_fields }, auditor);
+      assert.equal((await request(`${path}/checklist`, save(before.revision, { gross: 'bad' }))).status, 400);
+      const updated = await success(`${path}/checklist`, save(before.revision, {
+        gross: '1,000', retention: '20', retention_overridden: true,
+      }));
+      assert.equal(updated.revision, before.revision + 1);
+      assert.deepEqual(updated.checklist, before.checklist);
+      const amounts = { gross: '1000.00', adjusted_gross: '1000.00', retention: '20.00', retention_overridden: true,
+        vat: '44.64', ewt: '17.86', net_amount: '917.50' };
+      assert.deepEqual(updated.payment.document_fields, amounts);
+      const reloaded = await success(path, { cookie: auditor });
+      assert.deepEqual(reloaded.payment.document_fields, amounts);
+      assert.deepEqual(reloaded.history.at(-1).details.changes, [{
+        before: { label: 'Payment', document_fields: {} }, after: { label: 'Payment', document_fields: amounts },
+      }]);
+      const intakeView = await success(path, { cookie: intake });
+      assert.equal(intakeView.payment, undefined);
+      assert.equal(intakeView.payment_fields, undefined);
+      assert.equal((await request(`${path}/checklist`, save(before.revision, { gross: '2' }))).status, 409);
+      const cleared = await success(`${path}/checklist`, save(updated.revision, { gross: null, retention_overridden: false }));
+      assert.deepEqual(cleared.payment.document_fields, {});
+    }
   });
 
   await t.test('Project voucher uses the latest registered billing with applicable certificate amounts', async () => {

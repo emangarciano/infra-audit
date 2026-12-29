@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS transactions (
 );
 
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS obligation_request_reference text;
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS payment_fields jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE amendments ADD COLUMN IF NOT EXISTS transaction_id integer REFERENCES transactions;
 CREATE INDEX IF NOT EXISTS amendment_transaction ON amendments (transaction_id)
     WHERE transaction_id IS NOT NULL;

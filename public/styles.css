@@ -309,6 +309,8 @@ dd { margin: .125rem 0 0; overflow-wrap: anywhere; }
 .checklist-group[data-group="financial"] { --group-accent: #939e83; }
 .checklist-group[data-group="technical"] { --group-accent: #8995a8; }
 .checklist-group[data-group="others"] { --group-accent: #a6a5a0; }
+.checklist-group[data-group="documents"], .checklist-group[data-group="payment"] { --group-accent: var(--line); }
+#checklist-form:has(#checklist-payment:not([hidden])) .checklist-add-requirement { display: none; }
 .checklist-group > p { padding: .625rem; }
 .checklist-table { table-layout: fixed; }
 .checklist-choice-column { width: 2.25rem; }
@@ -393,6 +395,7 @@ dialog .voucher-amounts { gap: .25rem; margin: .5rem 0; }
 dialog .voucher-amounts > :last-child { border-top: 1px solid var(--line); padding-top: .25rem; font-weight: 700; }
 #document-dialog:has(.certificate-fields) { max-width: 29rem; }
 .certificate-fields { display: grid; gap: .25rem; }
+.payment-fields { max-width: 31rem; padding: .625rem; }
 .certificate-field {
   display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; gap: .5rem;
 }
