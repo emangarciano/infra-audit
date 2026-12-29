@@ -107,3 +107,16 @@ export function certificateVoucher(fields, type) {
   voucher.deductions = deductionFields.some((key) => amounts[key]) ? formatAmount(totalDeductions(amounts)) : null;
   return voucher;
 }
+
+export function sumVouchers(vouchers) {
+  const totals = new Map();
+  for (const voucher of vouchers) {
+    for (const [key, amount] of Object.entries(voucher)) {
+      if (amount !== null) totals.set(key, (totals.get(key) ?? 0n) + centavos(amount));
+      else if (!totals.has(key)) totals.set(key, null);
+    }
+  }
+  return totals.size ? Object.fromEntries([...totals].map(([key, total]) => [
+    key, total === null ? null : formatAmount(total),
+  ])) : null;
+}

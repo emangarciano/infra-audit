@@ -986,7 +986,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     }
   });
 
-  await t.test('Project voucher uses the latest registered billing with applicable certificate amounts', async () => {
+  await t.test('Project voucher sums applicable amounts from audited progress and final billings', async () => {
     const { id } = await success('/projects', post({
       reference: 'PW-VOUCHER', title: 'Voucher fixture project', contractor: 'Test contractor', contract_amount: '1000',
     }, auditor), 201);
@@ -1003,6 +1003,9 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
         revision: billing.revision, items: [{ id: certificate.id, state, document_fields }],
       }, auditor));
     };
+    const certify = (path, { revision }) => success(`${path}/actions/certify`, post({
+      revision, justification: 'Voucher fixture',
+    }, auditor));
 
     assert.equal(await voucher(), null);
     const progress = await register('progress', '2026-11-08');
@@ -1012,7 +1015,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       gravel_sand_taxes_not_applicable: true, accounts_payable_not_applicable: true,
     });
     await saveCertificate(progress, { accounts_payable: '1.01', accounts_payable_not_applicable: false });
-    assert.equal((await voucher()).others, '1.01');
+    assert.equal(await voucher(), null);
     await saveCertificate(progress, {
       gross: '1000', liquidated_damage: '10', recoupment: '20', retention: '3.33', retention_overridden: true,
       vat: '0', vat_overridden: true, ewt: '2', ewt_overridden: true, gravel_sand_taxes: '0.03', other_deductions: '0.02',
@@ -1023,32 +1026,42 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
       retention: '3.33', vat: '0.00', ewt: '2.00', gravel_sand_taxes: '0.03', others: '1.03',
       deductions: '36.39', net_amount: '963.61',
     };
-    assert.deepEqual(await voucher(supervisor), progressVoucher);
+    assert.equal(await voucher(supervisor), null);
     assert.deepEqual((await success(progress, { cookie: supervisor })).voucher, progressVoucher);
     assert.equal((await success(progress, { cookie: intake })).voucher, undefined);
     assert.equal(await voucher(intake), undefined);
 
     const final = await register('final', '2026-11-01');
-    assert.deepEqual(await voucher(), progressVoucher);
+    assert.equal(await voucher(), null);
     assert.deepEqual((await success(final, { cookie: auditor })).payment.document_fields, {});
     await saveCertificate(final, { net_amount_overridden: true });
-    assert.deepEqual(await voucher(), progressVoucher);
+    assert.equal(await voucher(), null);
     const savedFinal = await saveCertificate(final, { recoupment: '0.01', net_amount: '-99999999999999.01' });
-    await saveCertificate(progress, { recoupment: '21' });
+    const savedProgress = await saveCertificate(progress, { recoupment: '21' });
     const newest = await register('progress', '2026-11-09');
     assert.equal((await success(newest, { cookie: auditor })).voucher, null);
-    await saveCertificate(newest, { gross: '50' }, 'N/A');
+    await certify(newest, await saveCertificate(newest, { gross: '50' }, 'N/A'));
     assert.equal((await success(newest, { cookie: auditor })).voucher, null);
     assert.equal((await success(progress, { cookie: auditor })).voucher.net_amount, '962.61');
     assert.equal(savedFinal.voucher.net_amount, '-99999999999999.01');
+    for (const type of ['advance', 'retention']) {
+      const path = await register(type, '2026-11-07');
+      const { revision } = await success(path, { cookie: auditor });
+      await certify(path, await success(`${path}/checklist`, patch({
+        revision, payment_fields: { gross: '500' },
+      }, auditor)));
+    }
+    assert.equal(await voucher(), null);
+    await certify(progress, savedProgress);
+    const progressTotals = { ...progressVoucher, recoupment: '21.00', deductions: '37.39', net_amount: '962.61' };
+    assert.deepEqual(await voucher(), progressTotals);
+    const { record: auditedFinal } = await certify(final, savedFinal);
     assert.deepEqual(await voucher(), {
-      gross: null, liquidated_damage: null, adjusted_gross: null, recoupment: '0.01',
-      retention: null, vat: null, ewt: null, gravel_sand_taxes: null, others: null,
-      deductions: '0.01', net_amount: '-99999999999999.01',
+      ...progressTotals, recoupment: '21.01', deductions: '37.40', net_amount: '-99999999999036.40',
     });
 
-    await success(`${final}/actions/void`, post({ revision: savedFinal.revision, remarks: 'Duplicate final billing' }, auditor));
-    assert.deepEqual(await voucher(), { ...progressVoucher, recoupment: '21.00', deductions: '37.39', net_amount: '962.61' });
+    await success(`${final}/actions/void`, post({ revision: auditedFinal.revision, remarks: 'Duplicate final billing' }, auditor));
+    assert.deepEqual(await voucher(), progressTotals);
   });
 
   await t.test('Previous payments shows audited payment transactions for the whole project', async () => {
@@ -1102,6 +1115,9 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(progressPayment.amounts.other_deductions, null);
     assert.equal(retentionPayment.amounts.net_amount, '25.00');
     assert.deepEqual(await success(`/transactions/${underAudit.id}/previous-payments`, { cookie: auditor }), { fields, payments });
+    const projectPayments = `/projects/${projectId}/previous-payments`;
+    assert.deepEqual(await success(projectPayments, { cookie: auditor }), { fields, payments });
+    assert.equal((await request(projectPayments, { cookie: intake })).status, 403);
     assert.equal((await request(path, { cookie: intake })).status, 403);
   });
 

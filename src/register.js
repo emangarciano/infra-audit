@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { certificateOfPaymentLabel, certificateVoucher, paymentNAKey, readCertificateFields } from '../public/certificate-of-payment.js';
+import {
+  certificateOfPaymentLabel, certificateVoucher, paymentNAKey, readCertificateFields, sumVouchers,
+} from '../public/certificate-of-payment.js';
 import { complianceDescription, complianceReasons } from '../public/checklist-compliance.js';
 import { createAmendment, readContractDetails, readTransactionAmendments } from './amendments.js';
 import { checklistFields, checklistItemDetails, isPaymentCertificate, paymentFieldDefinitions, updateDocumentFields } from './bac-fields.js';
@@ -192,18 +194,25 @@ function firstVoucher(certificates) {
   return null;
 }
 
-async function readProjectVoucher(client, projectId) {
+async function readProjectVoucher(client, transactions) {
+  const billingIds = transactions.filter(({ type, status, voided }) =>
+    status === 'Audited' && !voided && (type === 'progress' || type === 'final')).map(({ id }) => id);
+  if (!billingIds.length) return null;
   const { rows } = await client.query(`
-    SELECT c.document_fields, t.type
+    SELECT t.id, t.type, c.document_fields
     FROM transactions t
-    JOIN audit_events r ON r.transaction_id = t.id AND r.kind = 'register'
     JOIN checklist_items c ON c.transaction_id = t.id
-    WHERE t.project_id = $1 AND t.type IN ('progress', 'final')
+    WHERE t.id = ANY($1::int[])
       AND lower(btrim(c.label)) = lower($2) AND c.state <> 'N/A' AND c.document_fields <> '{}'::jsonb
-      AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.transaction_id = t.id AND e.kind = 'void')
-    ORDER BY r.id DESC, c.id
-  `, [projectId, certificateOfPaymentLabel]);
-  return firstVoucher(rows);
+    ORDER BY c.id
+  `, [billingIds, certificateOfPaymentLabel]);
+  const vouchers = new Map();
+  for (const { id, type, document_fields } of rows) {
+    if (vouchers.has(id)) continue;
+    const voucher = certificateVoucher(document_fields, type);
+    if (voucher) vouchers.set(id, voucher);
+  }
+  return sumVouchers(vouchers.values());
 }
 
 export async function readProject(client, user, projectId, { summaryOnly = false } = {}) {
@@ -251,7 +260,7 @@ export async function readProject(client, user, projectId, { summaryOnly = false
   };
   const contract_details = await readContractDetails(client, project, bac_schedule);
   if (summaryOnly) return { ...overview, bac_schedule, contract_details };
-  const voucher = await readProjectVoucher(client, projectId);
+  const voucher = await readProjectVoucher(client, rows);
   const history = await client.query(`
     SELECT ${eventColumns} FROM audit_events
     WHERE project_id = $1 AND transaction_id IS NULL ORDER BY id
@@ -368,6 +377,12 @@ async function findTransaction(client, transactionId) {
 
 export async function readPreviousPayments(client, transactionId) {
   const transaction = await findTransaction(client, transactionId);
+  return readProjectPreviousPayments(client, transaction.project_id);
+}
+
+export async function readProjectPreviousPayments(client, projectId) {
+  const project = await client.query('SELECT id FROM projects WHERE id = $1', [projectId]);
+  if (!project.rowCount) throw new RequestError(404, 'Project not found.');
   const { rows } = await client.query(`
     SELECT t.type, t.reference, t.received_on::text,
       CASE WHEN t.type = 'progress' THEN certificate.document_fields ELSE t.payment_fields END AS document_fields,
@@ -382,7 +397,7 @@ export async function readPreviousPayments(client, transactionId) {
     WHERE t.project_id = $2 AND movement.new_status = 'Audited' AND movement.kind <> 'void'
       AND t.type IN ('advance', 'progress', 'retention')
     ORDER BY t.received_on, t.id
-  `, [movementKinds, transaction.project_id, certificateOfPaymentLabel]);
+  `, [movementKinds, projectId, certificateOfPaymentLabel]);
   const fields = paymentFieldDefinitions.map(({ key, label }) => ({ key, label }));
   const payments = rows.map(({ document_fields, certificate_not_applicable, ...payment }) => {
     const values = readCertificateFields(document_fields ?? {}, payment.type);

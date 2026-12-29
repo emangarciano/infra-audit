@@ -6,8 +6,8 @@ import { RequestError } from './database.js';
 import { amount, amountForCopy, auditRoles, id, oneOf, registerRoles, roles } from './domain.js';
 import {
   actOnTransaction, addTransactionAmendment, correctProject, correctTransaction, createProject, createTransaction,
-  listContractors, listProjects, listTransactions, lookups, readPreviousPayments, readProject, readSlip, readTransaction,
-  saveChecklist,
+  listContractors, listProjects, listTransactions, lookups, readPreviousPayments, readProject, readProjectPreviousPayments,
+  readSlip, readTransaction, saveChecklist,
 } from './register.js';
 
 export const policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -100,6 +100,10 @@ export function createApp(database, references, { origin, preview, serveStatic =
     createProject(client, user, payload(req)), 201));
   app.get('/api/projects/:id', handle(registerRoles, (client, user, req) =>
     readProject(client, user, id(req.params.id))));
+  app.get('/api/projects/:id/previous-payments', handle(auditRoles, (client, user, req) => {
+    requireExpectedAccount(user, req.query.account_id);
+    return readProjectPreviousPayments(client, id(req.params.id));
+  }));
   app.patch('/api/projects/:id', handle(auditRoles, (client, user, req) =>
     correctProject(client, user, id(req.params.id), payload(req))));
   app.post('/api/projects/:id/amendments', handle(auditRoles, async (client, user, req) => {
