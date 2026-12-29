@@ -10,7 +10,7 @@ import {
   addCalendarDays, amount, amountForCopy, auditRoles, checklistStates, date, id, movementKinds,
   oneOf, requireRevision, statusNames, text, today, types,
 } from './domain.js';
-import { groupBacChecklist, isLetterRequest, letterRequestLabel, renderSlip, retiredRetentionRequest } from './references.js';
+import { groupBacChecklist, groupFinalChecklist, isLetterRequest, letterRequestLabel, renderSlip, retiredRetentionRequest } from './references.js';
 
 const txColumns = `
   t.id, t.project_id, p.title AS project, p.reference AS project_reference, t.type, t.reference,
@@ -441,9 +441,10 @@ export async function readTransaction(client, user, transactionId) {
     return { ...summary(record), revision: record.revision, history, project_summary, ...counts };
   }
   const items = await checklist(client, record);
-  const orderedItems = record.type === 'bac' ? groupBacChecklist(items) : items;
-  const amendments = record.type === 'progress' ? await readTransactionAmendments(client, transactionId) : undefined;
+  const groupChecklist = { bac: groupBacChecklist, final: groupFinalChecklist }[record.type];
+  const orderedItems = groupChecklist ? groupChecklist(items) : items;
   const billing = record.type === 'progress' || record.type === 'final';
+  const amendments = billing ? await readTransactionAmendments(client, transactionId) : undefined;
   const certificates = billing ? items.filter(isPaymentCertificate) : [];
   const certificate = certificates.find(({ custom }) => !custom) ?? certificates[0];
   const voucher = firstVoucher(certificates.filter(({ state }) => state !== 'N/A').map((item) => ({ ...item, type: record.type })));
@@ -459,8 +460,8 @@ export async function readTransaction(client, user, transactionId) {
 export async function addTransactionAmendment(client, user, transactionId, body) {
   await client.query('SELECT id FROM transactions WHERE id = $1 FOR SHARE', [transactionId]);
   const record = await findTransaction(client, transactionId);
-  if (record.type !== 'progress' || record.voided) {
-    throw new RequestError(409, 'Amendments can be added to active Progress Billing transactions only.');
+  if (!['progress', 'final'].includes(record.type) || record.voided) {
+    throw new RequestError(409, 'Amendments can be added to active Progress or Final Billing transactions only.');
   }
   await createAmendment(client, user, record.project_id, body, transactionId);
   return readTransactionAmendments(client, transactionId);

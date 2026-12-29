@@ -4,6 +4,32 @@ import { types, text } from './domain.js';
 
 export const letterRequestLabel = 'Letter Request';
 export const retiredRetentionRequest = "contractor's request";
+const completionRequirements = [
+  "Contractor's Request for Final Inspection",
+  "Contractor's Request for Final Payment",
+  'Certificate of Acceptance (End User)',
+  'Certificate of Completion/Provisional Acceptance',
+  'Surety/Warranty after Completion',
+  'Affidavit of No Pending Claims',
+  'Affidavit of Quit Claim',
+  'Certificate of Negative Slippage',
+  'Certificate of No Negative Slippage',
+  'Computation of Liquidated Damages',
+  'As Built Plan approved by LCE',
+  'PTO Certification of Aggregates Paid',
+  'BIR Tax Clearance on Final Settlement',
+];
+const completionOrder = new Map(completionRequirements.map((label, index) => [checklistLabelKey(label), index]));
+
+function checklistLabelKey(label) {
+  return label.trim().toLowerCase().replaceAll('’', "'");
+}
+
+export function groupFinalChecklist(items) {
+  return items.map((item) => ({ item, position: completionOrder.get(checklistLabelKey(item.label)) ?? -1 }))
+    .sort((a, b) => a.position - b.position)
+    .map(({ item, position }) => position === -1 ? item : { ...item, checklist_group: 'completion' });
+}
 
 export function isLetterRequest(label) {
   return label.trim().toLowerCase() === letterRequestLabel.toLowerCase();
@@ -76,7 +102,7 @@ export function escapeHtml(value) {
   })[character]);
 }
 
-export async function loadReferences(env = process.env, { bacSource } = {}) {
+export async function loadChecklists(env = process.env, { bacSource } = {}) {
   const checklists = {
     advance: ['COA Received Contract', 'Billboard Photo', 'Advance Payment Bond'],
     progress: [
@@ -106,20 +132,17 @@ export async function loadReferences(env = process.env, { bacSource } = {}) {
       if (!Array.isArray(labels)) throw new Error(`Supply an array of checklist labels for ${type}.`);
       checklists[type] = labels.map((label) => text(label, 'Checklist label', 240, true));
     }
-  } else if (env.PACCO_DEVELOPMENT_FIXTURES === '1') {
-    for (const type of Object.keys(types).filter((key) => key !== 'bac')) {
-      checklists[type] ??= ['Development fixture — sample requirement A', 'Development fixture — sample requirement B'];
+  }
+  for (const label of [certificateOfPaymentLabel, 'Amendments']) {
+    if (!checklists.progress.some((item) => checklistLabelKey(item) === checklistLabelKey(label))) {
+      checklists.progress.push(label);
     }
   }
-  for (const type of ['progress', 'final']) {
-    checklists[type] ??= [];
-    if (!checklists[type].some((label) => label.toLowerCase() === certificateOfPaymentLabel.toLowerCase())) {
-      checklists[type].push(certificateOfPaymentLabel);
-    }
-  }
-  if (!checklists.progress.some((label) => label.toLowerCase() === 'amendments')) {
-    checklists.progress.push('Amendments');
-  }
+  const progressLabels = new Set(checklists.progress.map(checklistLabelKey));
+  checklists.final = [
+    ...checklists.progress,
+    ...completionRequirements.filter((label) => !progressLabels.has(checklistLabelKey(label))),
+  ];
   if (!Object.hasOwn(checklists, 'bac')) {
     const source = bacSource ?? await readFile(new URL('../docs/BAC Documentation.csv', import.meta.url), 'utf8');
     checklists.bac = source.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((row) => {
@@ -135,6 +158,11 @@ export async function loadReferences(env = process.env, { bacSource } = {}) {
       !(type === 'retention' && label.toLowerCase() === retiredRetentionRequest));
     if (type !== 'bac') checklists[type].unshift(labels.find(isLetterRequest) ?? letterRequestLabel);
   }
+  return checklists;
+}
+
+export async function loadReferences(env = process.env, sources = {}) {
+  const checklists = await loadChecklists(env, sources);
   const layout = env.PACCO_SLIP_TEMPLATE_FILE
     ? await readFile(env.PACCO_SLIP_TEMPLATE_FILE, 'utf8')
     : draftLayout;

@@ -86,7 +86,7 @@ export function checklistFields(type, item) {
   if ((type === 'progress' || type === 'final') && isPaymentCertificate(item)) {
     return paymentFieldDefinitions;
   }
-  const keys = item.custom ? null : documents[type]?.get(item.label.toLowerCase());
+  const keys = item.custom ? null : documents[type === 'final' ? 'progress' : type]?.get(item.label.trim().toLowerCase());
   return (keys ?? []).map((key) => ({ key, ...fields[key] }));
 }
 

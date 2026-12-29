@@ -1331,15 +1331,18 @@ function checklistRequirements(items, editable, type, activeGroup, payment) {
       <th scope="col" class="checklist-choice">OK</th><th scope="col">Details</th></tr></thead>
     <tbody>${rows.map((item) => checklistRow(item, editable)).join('')}</tbody>
   </table>` : '<p class="muted">No requirements have been recorded.</p>';
-  const groups = type === 'bac' ? Object.entries(bacGroupLabels).map(([group, title]) => {
-    const rows = items.filter((item) => (item.checklist_group ?? 'others') === group);
+  const labels = type === 'bac' ? bacGroupLabels
+    : type === 'final' ? { documents: 'Documents', payment: 'Payment', completion: 'Completion' }
+    : { documents: 'Documents', payment: 'Payment' };
+  const groups = Object.entries(labels).map(([group, title]) => {
+    if (group === 'payment') {
+      return { group, title, markup: `<div class="payment-fields"${editable && payment.certificate_id !== null ? ' data-payment-editor' : ''}>
+        ${certificateFields(payment, payment.document_fields, { prefix: 'payment', editable: editable && payment.certificate_id !== null })}
+      </div>` };
+    }
+    const rows = items.filter((item) => (item.checklist_group ?? 'documents') === group);
     return { group, title, markup: table(rows), unchecked: rows.filter(({ state }) => state === 'Unchecked').length };
-  }) : [
-    { group: 'documents', title: 'Documents', markup: table(items), unchecked: items.filter(({ state }) => state === 'Unchecked').length },
-    { group: 'payment', title: 'Payment', markup: `<div class="payment-fields"${editable && payment.certificate_id !== null ? ' data-payment-editor' : ''}>
-      ${certificateFields(payment, payment.document_fields, { prefix: 'payment', editable: editable && payment.certificate_id !== null })}
-    </div>` },
-  ];
+  });
   const tabs = groups.map(({ group, title, unchecked }) => {
     const selected = group === activeGroup;
     return `<button type="button" role="tab" id="checklist-tab-${group}" aria-controls="checklist-${group}"
@@ -1388,7 +1391,7 @@ function bindChecklistTabs(contents) {
 }
 
 function checklistPanel(items, editable, { type, amendments }, activeGroup, payment) {
-  const rows = type === 'progress' ? items.map((item) =>
+  const rows = amendments ? items.map((item) =>
     !item.custom && item.label.trim().toLowerCase() === 'amendments' ? { ...item, amendments } : item) : items;
   const requirements = checklistRequirements(rows, editable, type, activeGroup, payment);
   const contents = editable

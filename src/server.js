@@ -34,7 +34,7 @@ if (development && !process.env.PACCO_DEV_DATABASE_URL) {
 const preview = development ? (await import('../ops/dev-preview.js')).createPreview(port, {
   onActivity: publicPreview ? recordActivity : undefined,
 }) : null;
-const references = await loadReferences(development ? { PACCO_DEVELOPMENT_FIXTURES: '1' } : process.env);
+const references = await loadReferences(development ? { PACCO_CHECKLIST_FILE: process.env.PACCO_CHECKLIST_FILE } : process.env);
 const database = connectDatabase(development ? process.env.PACCO_DEV_DATABASE_URL : process.env.DATABASE_URL);
 const app = createApp(database, references, {
   origin: development ? preview.origin : process.env.PACCO_ORIGIN,

@@ -883,6 +883,43 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.equal(reloaded.history.at(-1).details.changes.length, items.length);
   });
 
+  await t.test('Final Billing shares Progress Billing documents and upgrades missing Completion requirements once', async () => {
+    const progress = await success(txPath(), { cookie: auditor });
+    const { id } = await success('/transactions', post({
+      project_id: project.id, type: 'final', received_on: '2026-11-15',
+    }, auditor), 201);
+    const path = `/transactions/${id}`;
+    const final = await success(path, { cookie: auditor });
+    const documents = final.checklist.filter(({ checklist_group }) => !checklist_group);
+    const completion = final.checklist.filter(({ checklist_group }) => checklist_group === 'completion');
+    const documentFields = (items) => items.map(({ label, field_definitions }) => ({ label, field_definitions }));
+    assert.deepEqual(documentFields(documents), documentFields(progress.checklist));
+    assert.deepEqual(completion.map(({ label }) => label), [
+      "Contractor's Request for Final Inspection", "Contractor's Request for Final Payment",
+      'Certificate of Acceptance (End User)', 'Certificate of Completion/Provisional Acceptance',
+      'Surety/Warranty after Completion', 'Affidavit of No Pending Claims', 'Affidavit of Quit Claim',
+      'Certificate of Negative Slippage', 'Certificate of No Negative Slippage', 'Computation of Liquidated Damages',
+      'As Built Plan approved by LCE', 'PTO Certification of Aggregates Paid', 'BIR Tax Clearance on Final Settlement',
+    ]);
+    assert.ok(completion.every(({ state }) => state === 'Unchecked'));
+
+    const [inspection] = completion;
+    const saved = await success(`${path}/checklist`, patch({
+      revision: final.revision, items: [{ id: inspection.id, state: 'Checked', remarks: 'Received' }],
+    }, auditor));
+    const missing = [...completion.slice(1), documents.find(({ label }) => label === 'Verified SWA')];
+    await db.pool.query('DELETE FROM checklist_items WHERE id = ANY($1::int[])', [missing.map(({ id }) => id)]);
+    await migrate(db);
+    await migrate(db);
+    const upgraded = await success(path, { cookie: auditor });
+    assert.equal(upgraded.revision, saved.revision + 1);
+    assert.deepEqual(upgraded.checklist.find((item) => item.id === inspection.id),
+      saved.checklist.find((item) => item.id === inspection.id));
+    assert.equal(upgraded.checklist.length, final.checklist.length);
+    assert.deepEqual(upgraded.history.at(-1).details.changes.map(({ after }) => [after.label, after.state]),
+      [missing.at(-1), ...missing.slice(0, -1)].map(({ label }) => [label, 'N/A']));
+  });
+
   await t.test('Final Billing preserves earlier manual values and saves and resets certificate overrides', async () => {
     const { id } = await success('/transactions', post({ project_id: project.id, type: 'final' }, auditor), 201);
     const path = `/transactions/${id}`;
