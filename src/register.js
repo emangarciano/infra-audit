@@ -370,28 +370,26 @@ export async function readPreviousPayments(client, transactionId) {
   const transaction = await findTransaction(client, transactionId);
   const { rows } = await client.query(`
     SELECT t.type, t.reference, t.received_on::text,
-      CASE WHEN t.type = 'progress' THEN certificate.document_fields ELSE t.payment_fields END AS document_fields
-    FROM transactions t
+      CASE WHEN t.type = 'progress' THEN certificate.document_fields ELSE t.payment_fields END AS document_fields,
+      certificate.state = 'N/A' AS certificate_not_applicable
+    FROM ${txTables}
     LEFT JOIN LATERAL (
       SELECT c.state, c.document_fields
       FROM checklist_items c
-      WHERE c.transaction_id = t.id AND lower(btrim(c.label)) = lower($4)
+      WHERE c.transaction_id = t.id AND lower(btrim(c.label)) = lower($3)
       ORDER BY c.custom, c.id LIMIT 1
     ) certificate ON t.type = 'progress'
-    WHERE t.project_id = $1 AND (t.received_on, t.id) < ($2::date, $3)
+    WHERE t.project_id = $2 AND movement.new_status = 'Audited' AND movement.kind <> 'void'
       AND t.type IN ('advance', 'progress', 'retention')
-      AND (t.type <> 'progress' OR certificate.state <> 'N/A')
-      AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.transaction_id = t.id AND e.kind = 'void')
     ORDER BY t.received_on, t.id
-  `, [transaction.project_id, transaction.received_on, transactionId, certificateOfPaymentLabel]);
+  `, [movementKinds, transaction.project_id, certificateOfPaymentLabel]);
   const fields = paymentFieldDefinitions.map(({ key, label }) => ({ key, label }));
-  const payments = rows.flatMap(({ document_fields, ...payment }) => {
-    const values = readCertificateFields(document_fields, payment.type);
+  const payments = rows.map(({ document_fields, certificate_not_applicable, ...payment }) => {
+    const values = readCertificateFields(document_fields ?? {}, payment.type);
     const amounts = Object.fromEntries(fields.map(({ key }) => [key,
-      values[paymentNAKey(key)] ? 'N/A' : values[key] ?? null,
+      certificate_not_applicable || values[paymentNAKey(key)] ? 'N/A' : values[key] ?? null,
     ]));
-    return Object.values(amounts).some((amount) => amount !== null && amount !== 'N/A')
-      ? [{ ...payment, amounts }] : [];
+    return { ...payment, amounts };
   });
   return { fields, payments };
 }

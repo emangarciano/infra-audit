@@ -1051,7 +1051,7 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.deepEqual(await voucher(), { ...progressVoucher, recoupment: '21.00', deductions: '37.39', net_amount: '962.61' });
   });
 
-  await t.test('Previous payments shows earlier saved payment fields from the same project', async () => {
+  await t.test('Previous payments shows audited payment transactions for the whole project', async () => {
     const { id: projectId } = await success('/projects', post({
       reference: 'PW-PREVIOUS', title: 'Payment history fixture project', contractor: 'Test contractor', contract_amount: '1000',
     }, auditor), 201);
@@ -1065,30 +1065,43 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
         : { items: [{ id: record.payment.certificate_id, state, document_fields }] };
       return success(`${path}/checklist`, patch({ revision: record.revision, ...body }, auditor));
     }
+    async function certify(record) {
+      const audited = await success(`/transactions/${record.id}/actions/certify`, post({
+        revision: record.revision, justification: 'Payment history fixture',
+      }, auditor));
+      return audited.record;
+    }
 
-    const progress = await register('progress', '2026-12-03', { gross: '1000' });
     const advance = await register('advance', '2026-12-01', { gross: '0' });
-    const repeat = await register('progress', '2026-12-03', { gross: '800' });
-    const retention = await register('retention', '2026-12-04', { gross: '25' });
-    const current = await register('progress', '2026-12-04', { gross: '2000' });
-    await register('progress', '2026-12-04', { gross: '3000' });
-    await register('progress', '2026-12-02');
-    await register('progress', '2026-12-02', { gross: '50', state: 'N/A' });
-    await register('final', '2026-12-02', { gross: '500' });
-    await register('advance', '2026-12-02', { gross: '100', project_id: project.id });
-    const voided = await register('retention', '2026-12-02', { gross: '200' });
+    const progress = await register('progress', '2026-12-03', { gross: '1000' });
+    const path = `/transactions/${advance.id}/previous-payments`;
+    assert.deepEqual((await success(path, { cookie: auditor })).payments, []);
+
+    await certify(advance);
+    await certify(progress);
+    const repeat = await certify(await register('progress', '2026-12-03', { gross: '800' }));
+    const retention = await certify(await register('retention', '2026-12-04', { gross: '25' }));
+    const underAudit = await register('progress', '2026-12-02', { gross: '3000' });
+    const empty = await certify(await register('progress', '2026-12-02'));
+    const notApplicable = await certify(await register('progress', '2026-12-02', { gross: '50', state: 'N/A' }));
+    await certify(await register('final', '2026-12-02', { gross: '500' }));
+    await certify(await register('advance', '2026-12-02', { gross: '100', project_id: project.id }));
+    const voided = await certify(await register('retention', '2026-12-02', { gross: '200' }));
     await success(`/transactions/${voided.id}/actions/void`, post({ revision: voided.revision, remarks: 'Duplicate' }, auditor));
 
-    const path = `/transactions/${current.id}/previous-payments`;
     const { fields, payments } = await success(path, { cookie: supervisor });
-    assert.deepEqual(fields, current.payment.field_definitions.map(({ key, label }) => ({ key, label })));
-    assert.deepEqual(payments.map(({ reference }) => reference), [advance.reference, progress.reference, repeat.reference, retention.reference]);
-    assert.equal(payments[0].amounts.gross, '0.00');
-    assert.equal(payments[0].amounts.retention, 'N/A');
-    assert.equal(payments[1].amounts.retention, '100.00');
-    assert.equal(payments[1].amounts.other_deductions, null);
-    assert.equal(payments[3].amounts.net_amount, '25.00');
-    assert.deepEqual((await success(`/transactions/${advance.id}/previous-payments`, { cookie: auditor })).payments, []);
+    assert.deepEqual(fields, progress.payment.field_definitions.map(({ key, label }) => ({ key, label })));
+    assert.deepEqual(payments.map(({ reference }) => reference), [advance, empty, notApplicable, progress, repeat, retention]
+      .map(({ reference }) => reference));
+    const [advancePayment, emptyPayment, inapplicablePayment, progressPayment, , retentionPayment] = payments;
+    assert.equal(advancePayment.amounts.gross, '0.00');
+    assert.equal(advancePayment.amounts.retention, 'N/A');
+    assert.equal(emptyPayment.amounts.gross, null);
+    assert.equal(inapplicablePayment.amounts.gross, 'N/A');
+    assert.equal(progressPayment.amounts.retention, '100.00');
+    assert.equal(progressPayment.amounts.other_deductions, null);
+    assert.equal(retentionPayment.amounts.net_amount, '25.00');
+    assert.deepEqual(await success(`/transactions/${underAudit.id}/previous-payments`, { cookie: auditor }), { fields, payments });
     assert.equal((await request(path, { cookie: intake })).status, 403);
   });
 

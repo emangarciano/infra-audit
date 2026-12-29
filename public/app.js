@@ -749,7 +749,7 @@ async function openPreviousPayments(transactionId) {
     const { fields, payments } = await api(`/transactions/${transactionId}/previous-payments?account_id=${user.id}`);
     if (content.isConnected && dialog.open) {
       content.innerHTML = payments.length ? previousPaymentsTable(fields, payments)
-        : '<p class="muted" role="status">No previous payments recorded for this transaction.</p>';
+        : '<p class="muted" role="status">No audited payments recorded for this project.</p>';
     }
   } catch (error) {
     if (content.isConnected && dialog.open) {
