@@ -723,11 +723,47 @@ function openVoucherDetails(voucher) {
   dialog.showModal();
 }
 
+function previousPaymentsTable(fields, payments) {
+  return `<div class="previous-payments-scroll" role="region" aria-labelledby="dialog-title" tabindex="0">
+    <table class="previous-payments-table">
+      <thead><tr><th scope="col">Payment field</th>${payments.map((payment) => `<th scope="col">
+        ${escape(lookups.types[payment.type])}
+        <span>${escape(payment.reference)}</span>
+        <span><time datetime="${escape(payment.received_on)}">${escape(payment.received_on)}</time></span>
+      </th>`).join('')}</tr></thead>
+      <tbody>${fields.map(({ key, label }) => `<tr><th scope="row">${escape(label)}</th>${payments.map(({ amounts }) => {
+        const amount = amounts[key];
+        return `<td>${amount == null ? '—' : amount === 'N/A' ? 'N/A' : pesoCurrency.format(amount)}</td>`;
+      }).join('')}</tr>`).join('')}</tbody>
+    </table>
+  </div>`;
+}
+
+async function openPreviousPayments(transactionId) {
+  dialog.innerHTML = `<h2 id="dialog-title">Previous payments</h2>
+    <div class="previous-payments-content"><p class="muted" role="status">Loading previous payments…</p></div>
+    <form method="dialog" class="actions"><button autofocus>Close</button></form>`;
+  const content = dialog.querySelector('.previous-payments-content');
+  dialog.showModal();
+  try {
+    const { fields, payments } = await api(`/transactions/${transactionId}/previous-payments?account_id=${user.id}`);
+    if (content.isConnected && dialog.open) {
+      content.innerHTML = payments.length ? previousPaymentsTable(fields, payments)
+        : '<p class="muted" role="status">No previous payments recorded for this transaction.</p>';
+    }
+  } catch (error) {
+    if (content.isConnected && dialog.open) {
+      content.innerHTML = `<p role="alert">${escape(error.message)}</p>`;
+    }
+  }
+}
+
 function projectSummary(record, {
   contractAmount = record.contract_amount,
   badgeLabel = record.project_status,
   deadlineLabel = 'Revised deadline',
   showVoucher = false,
+  showPreviousPayments = false,
   voucher = record.voucher,
 } = {}) {
   const audit = isAuditRole();
@@ -755,6 +791,7 @@ function projectSummary(record, {
       ${voucherVisible ? `<div class="project-voucher">
         ${voucherAmounts(voucher, [['gross', 'Gross Amount'], ['deductions', 'Deductions'], ['net_amount', 'Net Amount']])}
         <button type="button" id="voucher-details" aria-haspopup="dialog" aria-controls="action-dialog">See details</button>
+        ${showPreviousPayments ? '<button type="button" id="previous-payments" aria-haspopup="dialog" aria-controls="action-dialog">See previous payments</button>' : ''}
       </div>` : ''}
     </div>`;
 }
@@ -1758,7 +1795,7 @@ function transactionActions(record) {
 }
 
 function transactionProjectSummary(record, project = record.project_summary) {
-  return projectSummary(project, { showVoucher: true, voucher: record.voucher });
+  return projectSummary(project, { showVoucher: true, showPreviousPayments: true, voucher: record.voucher });
 }
 
 function refreshTransaction(record, checklistDraft) {
@@ -1825,6 +1862,9 @@ function displayTransaction(record, {
       <h2>${audit ? 'Audit history' : 'Movement history'}</h2>
       <div id="transaction-history-list"></div>
     </section>`);
+  screen.querySelector('#transaction-project-summary').addEventListener('click', (event) => {
+    if (event.target.closest('#previous-payments')) openPreviousPayments(record.id);
+  });
   if (!editable) {
     screen.querySelector('#voucher-details')?.addEventListener('click', () => openVoucherDetails(record.voucher));
   }

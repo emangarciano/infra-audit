@@ -237,7 +237,7 @@ td a { font-weight: 650; }
 .voucher-amounts dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
 .project-voucher dd { font-weight: 700; overflow-wrap: anywhere; }
 .project-voucher button {
-  border: 0; padding-inline: 0; background: transparent; color: var(--accent);
+  display: block; border: 0; padding-inline: 0; background: transparent; color: var(--accent);
   text-decoration: underline; text-underline-offset: .2em;
 }
 @media (max-width: 47.999rem) {
@@ -393,6 +393,21 @@ dialog form { margin-top: .5rem; }
 dialog:has(.voucher-amounts) { max-width: 29rem; }
 dialog .voucher-amounts { gap: .25rem; margin: .5rem 0; }
 dialog .voucher-amounts > :last-child { border-top: 1px solid var(--line); padding-top: .25rem; font-weight: 700; }
+dialog:has(.previous-payments-content) {
+  width: max-content; min-width: min(calc(100% - 1rem), 24rem); max-width: min(calc(100% - 1rem), 64rem);
+}
+.previous-payments-content { margin-top: .5rem; }
+.previous-payments-scroll { overflow-x: auto; }
+.previous-payments-table { width: max-content; border-collapse: separate; border-spacing: 0; }
+.previous-payments-table th { white-space: normal; }
+.previous-payments-table thead th { width: 11.5rem; }
+.previous-payments-table thead span { display: block; font-weight: 400; }
+.previous-payments-table th:first-child {
+  position: sticky; inset-inline-start: 0; width: 8.5rem; border-inline-end: 1px solid var(--line);
+}
+.previous-payments-table tbody th { background: var(--surface); }
+.previous-payments-table td { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.previous-payments-table tr:last-child td { font-weight: 700; }
 #document-dialog:has(.certificate-fields) { max-width: 29rem; }
 .certificate-fields { max-width: calc(29rem - 1.5rem - 2px); }
 .certificate-fields .checklist-name-column { width: 40%; }

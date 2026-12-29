@@ -1051,6 +1051,47 @@ test('Lean MVP API against PostgreSQL', { skip: !url && 'Set PACCO_TEST_DATABASE
     assert.deepEqual(await voucher(), { ...progressVoucher, recoupment: '21.00', deductions: '37.39', net_amount: '962.61' });
   });
 
+  await t.test('Previous payments shows earlier saved payment fields from the same project', async () => {
+    const { id: projectId } = await success('/projects', post({
+      reference: 'PW-PREVIOUS', title: 'Payment history fixture project', contractor: 'Test contractor', contract_amount: '1000',
+    }, auditor), 201);
+    async function register(type, received_on, { gross, state = 'Unchecked', project_id = projectId } = {}) {
+      const { id } = await success('/transactions', post({ project_id, type, received_on }, auditor), 201);
+      const path = `/transactions/${id}`;
+      const record = await success(path, { cookie: auditor });
+      if (gross === undefined) return record;
+      const document_fields = { gross };
+      const body = record.payment.certificate_id === undefined ? { payment_fields: document_fields }
+        : { items: [{ id: record.payment.certificate_id, state, document_fields }] };
+      return success(`${path}/checklist`, patch({ revision: record.revision, ...body }, auditor));
+    }
+
+    const progress = await register('progress', '2026-12-03', { gross: '1000' });
+    const advance = await register('advance', '2026-12-01', { gross: '0' });
+    const repeat = await register('progress', '2026-12-03', { gross: '800' });
+    const retention = await register('retention', '2026-12-04', { gross: '25' });
+    const current = await register('progress', '2026-12-04', { gross: '2000' });
+    await register('progress', '2026-12-04', { gross: '3000' });
+    await register('progress', '2026-12-02');
+    await register('progress', '2026-12-02', { gross: '50', state: 'N/A' });
+    await register('final', '2026-12-02', { gross: '500' });
+    await register('advance', '2026-12-02', { gross: '100', project_id: project.id });
+    const voided = await register('retention', '2026-12-02', { gross: '200' });
+    await success(`/transactions/${voided.id}/actions/void`, post({ revision: voided.revision, remarks: 'Duplicate' }, auditor));
+
+    const path = `/transactions/${current.id}/previous-payments`;
+    const { fields, payments } = await success(path, { cookie: supervisor });
+    assert.deepEqual(fields, current.payment.field_definitions.map(({ key, label }) => ({ key, label })));
+    assert.deepEqual(payments.map(({ reference }) => reference), [advance.reference, progress.reference, repeat.reference, retention.reference]);
+    assert.equal(payments[0].amounts.gross, '0.00');
+    assert.equal(payments[0].amounts.retention, 'N/A');
+    assert.equal(payments[1].amounts.retention, '100.00');
+    assert.equal(payments[1].amounts.other_deductions, null);
+    assert.equal(payments[3].amounts.net_amount, '25.00');
+    assert.deepEqual((await success(`/transactions/${advance.id}/previous-payments`, { cookie: auditor })).payments, []);
+    assert.equal((await request(path, { cookie: intake })).status, 403);
+  });
+
   await t.test('The Progress Billing upgrade adds a single Amendments row to older checklists', async () => {
     const path = `/transactions/${repeatBilling.id}`;
     await db.pool.query("DELETE FROM checklist_items WHERE transaction_id = $1 AND label = 'Amendments'", [

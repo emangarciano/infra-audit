@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { certificateOfPaymentLabel, certificateVoucher, readCertificateFields } from '../public/certificate-of-payment.js';
+import { certificateOfPaymentLabel, certificateVoucher, paymentNAKey, readCertificateFields } from '../public/certificate-of-payment.js';
 import { complianceDescription, complianceReasons } from '../public/checklist-compliance.js';
 import { createAmendment, readContractDetails, readTransactionAmendments } from './amendments.js';
 import { checklistFields, checklistItemDetails, isPaymentCertificate, paymentFieldDefinitions, updateDocumentFields } from './bac-fields.js';
@@ -364,6 +364,36 @@ async function findTransaction(client, transactionId) {
   ]);
   if (!result.rowCount) throw new RequestError(404, 'Transaction not found.');
   return result.rows[0];
+}
+
+export async function readPreviousPayments(client, transactionId) {
+  const transaction = await findTransaction(client, transactionId);
+  const { rows } = await client.query(`
+    SELECT t.type, t.reference, t.received_on::text,
+      CASE WHEN t.type = 'progress' THEN certificate.document_fields ELSE t.payment_fields END AS document_fields
+    FROM transactions t
+    LEFT JOIN LATERAL (
+      SELECT c.state, c.document_fields
+      FROM checklist_items c
+      WHERE c.transaction_id = t.id AND lower(btrim(c.label)) = lower($4)
+      ORDER BY c.custom, c.id LIMIT 1
+    ) certificate ON t.type = 'progress'
+    WHERE t.project_id = $1 AND (t.received_on, t.id) < ($2::date, $3)
+      AND t.type IN ('advance', 'progress', 'retention')
+      AND (t.type <> 'progress' OR certificate.state <> 'N/A')
+      AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.transaction_id = t.id AND e.kind = 'void')
+    ORDER BY t.received_on, t.id
+  `, [transaction.project_id, transaction.received_on, transactionId, certificateOfPaymentLabel]);
+  const fields = paymentFieldDefinitions.map(({ key, label }) => ({ key, label }));
+  const payments = rows.flatMap(({ document_fields, ...payment }) => {
+    const values = readCertificateFields(document_fields, payment.type);
+    const amounts = Object.fromEntries(fields.map(({ key }) => [key,
+      values[paymentNAKey(key)] ? 'N/A' : values[key] ?? null,
+    ]));
+    return Object.values(amounts).some((amount) => amount !== null && amount !== 'N/A')
+      ? [{ ...payment, amounts }] : [];
+  });
+  return { fields, payments };
 }
 
 // Exclude retired standard items from older checklists without changing saved audit data.
