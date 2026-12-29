@@ -394,7 +394,15 @@ dialog:has(.voucher-amounts) { max-width: 29rem; }
 dialog .voucher-amounts { gap: .25rem; margin: .5rem 0; }
 dialog .voucher-amounts > :last-child { border-top: 1px solid var(--line); padding-top: .25rem; font-weight: 700; }
 #document-dialog:has(.certificate-fields) { max-width: 29rem; }
-#document-dialog .certificate-fields .checklist-name-column { width: 40%; }
+.certificate-fields { max-width: calc(29rem - 1.5rem - 2px); }
+.certificate-fields .checklist-name-column { width: 40%; }
+.certificate-fields tr:has([data-payment-na]:checked) th label {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.certificate-fields tr:has([data-payment-na]:checked) .certificate-field-control {
+  opacity: .6;
+}
 .certificate-field-control { display: grid; grid-template-columns: minmax(0, 1fr) 1.875rem; gap: .25rem; }
 .certificate-field-control input { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .certificate-override {
